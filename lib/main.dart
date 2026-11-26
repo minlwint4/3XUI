@@ -19,6 +19,80 @@ void main() {
   ));
 }
 
+class SubscriptionProfile {
+  final String id;
+  String customName;
+  String url;
+  String rawBody;
+  String? userInfoHeader;
+  String? titleHeader;
+
+  SubscriptionProfile({
+    required this.id,
+    this.customName = "",
+    required this.url,
+    this.rawBody = "",
+    this.userInfoHeader,
+    this.titleHeader,
+  });
+
+  String get displayName {
+    if (customName.trim().isNotEmpty) return customName.trim();
+    if (titleHeader != null && titleHeader!.trim().isNotEmpty) {
+      final trimmed = titleHeader!.trim();
+      if (trimmed.startsWith('base64:')) {
+        try {
+          final b64 = trimmed.substring(7).trim();
+          return utf8.decode(base64.decode(base64.normalize(b64)));
+        } catch (_) {}
+      }
+      try {
+        return Uri.decodeComponent(trimmed);
+      } catch (_) {
+        return trimmed;
+      }
+    }
+    return "Subscription #${id.substring(id.length - 4)}";
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'customName': customName,
+        'url': url,
+        'rawBody': rawBody,
+        'userInfoHeader': userInfoHeader,
+        'titleHeader': titleHeader,
+      };
+
+  factory SubscriptionProfile.fromJson(Map<String, dynamic> json) {
+    return SubscriptionProfile(
+      id: json['id'] ?? DateTime.now().millisecondsSinceEpoch.toString(),
+      customName: json['customName'] ?? "",
+      url: json['url'] ?? "",
+      rawBody: json['rawBody'] ?? "",
+      userInfoHeader: json['userInfoHeader'],
+      titleHeader: json['titleHeader'],
+    );
+  }
+}
+
+class SubscriptionStats {
+  final int upload;
+  final int download;
+  final int total;
+  final int expire;
+
+  SubscriptionStats({
+    required this.upload,
+    required this.download,
+    required this.total,
+    required this.expire,
+  });
+
+  int get used => upload + download;
+  int get remaining => total > 0 ? (total - used).clamp(0, total) : 0;
+}
+
 class ServerNode {
   final String rawLink;
   final V2RayURL v2rayUrl;
@@ -35,25 +109,6 @@ class ServerNode {
   });
 }
 
-class SubscriptionInfo {
-  final String title;
-  final int upload;
-  final int download;
-  final int total;
-  final int expire;
-
-  SubscriptionInfo({
-    required this.title,
-    required this.upload,
-    required this.download,
-    required this.total,
-    required this.expire,
-  });
-
-  int get used => upload + download;
-  int get remaining => total > 0 ? (total - used).clamp(0, total) : 0;
-}
-
 class VpnHomePage extends StatefulWidget {
   const VpnHomePage({super.key});
 
@@ -65,10 +120,13 @@ class _VpnHomePageState extends State<VpnHomePage> {
   late final FlutterV2ray flutterV2ray;
   V2RayStatus currentStatus = V2RayStatus();
 
-  String subUrl = "";
-  SubscriptionInfo? subInfo;
+  List<SubscriptionProfile> subscriptions = [];
+  int activeSubIndex = 0;
+
+  SubscriptionStats? activeStats;
   List<ServerNode> serverList = [];
-  int selectedIndex = 0;
+  int selectedServerIndex = 0;
+
   bool isLoading = false;
   String errorMsg = "";
 
@@ -92,21 +150,31 @@ class _VpnHomePageState extends State<VpnHomePage> {
     );
 
     final prefs = await SharedPreferences.getInstance();
-    final savedUrl = prefs.getString('sub_url') ?? "";
-    final savedBody = prefs.getString('cached_body') ?? "";
-    final savedUserInfo = prefs.getString('cached_userinfo');
-    final savedTitle = prefs.getString('cached_title');
+    final savedListJson = prefs.getString('subscriptions_list');
+    final savedIndex = prefs.getInt('active_sub_index') ?? 0;
 
-    if (savedUrl.isNotEmpty) {
-      setState(() => subUrl = savedUrl);
-      if (savedBody.isNotEmpty) {
-        _applySubscriptionData(savedBody, savedUserInfo, savedTitle);
-      }
-      await fetchSubscription();
+    if (savedListJson != null && savedListJson.isNotEmpty) {
+      try {
+        final List<dynamic> decoded = jsonDecode(savedListJson);
+        subscriptions =
+            decoded.map((e) => SubscriptionProfile.fromJson(e)).toList();
+      } catch (_) {}
+    }
+
+    if (subscriptions.isNotEmpty) {
+      activeSubIndex = savedIndex.clamp(0, subscriptions.length - 1);
+      _loadActiveSubscriptionFromCache();
+      await refreshActiveSubscription();
     }
   }
 
-  // Xray JSON ထဲတွင် Live Speed ဖတ်နိုင်ရန် stats & policy အလိုအလျောက်ထည့်ပေးခြင်း
+  Future<void> _saveSubscriptionsToStorage() async {
+    final prefs = await SharedPreferences.getInstance();
+    final encoded = jsonEncode(subscriptions.map((e) => e.toJson()).toList());
+    await prefs.setString('subscriptions_list', encoded);
+    await prefs.setInt('active_sub_index', activeSubIndex);
+  }
+
   String _injectStatsConfig(String rawConfig) {
     try {
       final Map<String, dynamic> cfg = jsonDecode(rawConfig);
@@ -131,36 +199,9 @@ class _VpnHomePageState extends State<VpnHomePage> {
     }
   }
 
-  String _decodeProfileTitle(String? rawTitle) {
-    if (rawTitle == null || rawTitle.trim().isEmpty) {
-      return "3X-UI Subscription";
-    }
-    final trimmed = rawTitle.trim();
-    if (trimmed.startsWith('base64:')) {
-      try {
-        final b64 = trimmed.substring(7).trim();
-        return utf8.decode(base64.decode(base64.normalize(b64)));
-      } catch (_) {
-        return trimmed;
-      }
-    }
-    try {
-      return Uri.decodeComponent(trimmed);
-    } catch (_) {
-      return trimmed;
-    }
-  }
-
-  SubscriptionInfo? _parseUserInfoHeader(String? header, String? titleHeader) {
-    final title = _decodeProfileTitle(titleHeader);
+  SubscriptionStats _parseUserInfoHeader(String? header) {
     if (header == null || header.trim().isEmpty) {
-      return SubscriptionInfo(
-        title: title,
-        upload: 0,
-        download: 0,
-        total: 0,
-        expire: 0,
-      );
+      return SubscriptionStats(upload: 0, download: 0, total: 0, expire: 0);
     }
 
     int upload = 0;
@@ -180,8 +221,7 @@ class _VpnHomePageState extends State<VpnHomePage> {
       }
     }
 
-    return SubscriptionInfo(
-      title: title,
+    return SubscriptionStats(
       upload: upload,
       download: download,
       total: total,
@@ -189,13 +229,26 @@ class _VpnHomePageState extends State<VpnHomePage> {
     );
   }
 
-  void _applySubscriptionData(
-      String rawBody, String? userInfoHeader, String? titleHeader) {
-    String decodedLinks;
-    try {
-      decodedLinks = utf8.decode(base64.decode(base64.normalize(rawBody.trim())));
-    } catch (_) {
-      decodedLinks = rawBody.trim();
+  void _loadActiveSubscriptionFromCache() {
+    if (subscriptions.isEmpty) {
+      setState(() {
+        activeStats = null;
+        serverList = [];
+        selectedServerIndex = 0;
+        errorMsg = "";
+      });
+      return;
+    }
+
+    final sub = subscriptions[activeSubIndex];
+    String decodedLinks = "";
+    if (sub.rawBody.trim().isNotEmpty) {
+      try {
+        decodedLinks =
+            utf8.decode(base64.decode(base64.normalize(sub.rawBody.trim())));
+      } catch (_) {
+        decodedLinks = sub.rawBody.trim();
+      }
     }
 
     final lines = LineSplitter.split(decodedLinks)
@@ -219,19 +272,18 @@ class _VpnHomePageState extends State<VpnHomePage> {
     }
 
     setState(() {
-      subInfo = _parseUserInfoHeader(userInfoHeader, titleHeader);
+      activeStats = _parseUserInfoHeader(sub.userInfoHeader);
       serverList = parsed;
-      if (selectedIndex >= serverList.length) {
-        selectedIndex = 0;
-      }
-      if (serverList.isEmpty) {
-        errorMsg = "Subscription ထဲတွင် Server Config မတွေ့ပါ";
-      }
+      selectedServerIndex = 0;
+      errorMsg = (sub.rawBody.isNotEmpty && serverList.isEmpty)
+          ? "ဤ Subscription ထဲတွင် Server Config မတွေ့ပါ"
+          : "";
     });
   }
 
-  Future<void> fetchSubscription() async {
-    if (subUrl.trim().isEmpty) return;
+  Future<void> refreshActiveSubscription() async {
+    if (subscriptions.isEmpty) return;
+    final sub = subscriptions[activeSubIndex];
 
     setState(() {
       isLoading = true;
@@ -240,33 +292,149 @@ class _VpnHomePageState extends State<VpnHomePage> {
 
     try {
       final response = await http.get(
-        Uri.parse(subUrl.trim()),
+        Uri.parse(sub.url.trim()),
         headers: {'User-Agent': 'v2rayNG/1.8.5'},
       ).timeout(const Duration(seconds: 15));
 
       if (response.statusCode == 200) {
-        final userInfoHeader = response.headers['subscription-userinfo'] ??
+        sub.rawBody = response.body;
+        sub.userInfoHeader = response.headers['subscription-userinfo'] ??
             response.headers['x-subscription-userinfo'];
-        final titleHeader = response.headers['profile-title'];
+        sub.titleHeader = response.headers['profile-title'];
 
-        final prefs = await SharedPreferences.getInstance();
-        await prefs.setString('sub_url', subUrl.trim());
-        await prefs.setString('cached_body', response.body);
-        if (userInfoHeader != null) {
-          await prefs.setString('cached_userinfo', userInfoHeader);
-        }
-        if (titleHeader != null) {
-          await prefs.setString('cached_title', titleHeader);
-        }
-
-        _applySubscriptionData(response.body, userInfoHeader, titleHeader);
+        await _saveSubscriptionsToStorage();
+        _loadActiveSubscriptionFromCache();
       } else {
         setState(() => errorMsg = "Server Error: HTTP ${response.statusCode}");
       }
     } catch (e) {
-      setState(() => errorMsg = "Subscription ဆွဲယူ၍ မရပါ: $e");
+      setState(() => errorMsg = "Update လုပ်၍မရပါ: $e");
     } finally {
       if (mounted) setState(() => isLoading = false);
+    }
+  }
+
+  Future<void> _showSubscriptionDialog({SubscriptionProfile? existing}) async {
+    final nameController =
+        TextEditingController(text: existing?.customName ?? "");
+    final urlController = TextEditingController(text: existing?.url ?? "");
+
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(existing == null
+            ? "Add Subscription Link"
+            : "Edit Subscription Link"),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: nameController,
+              decoration: const InputDecoration(
+                labelText: "Name (Optional)",
+                hintText: "ဥပမာ - VIP Server",
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: urlController,
+              decoration: InputDecoration(
+                labelText: "Subscription URL *",
+                hintText: "https://domain:2096/sub/...",
+                border: const OutlineInputBorder(),
+                suffixIcon: IconButton(
+                  icon: const Icon(Icons.paste),
+                  tooltip: "Paste",
+                  onPressed: () async {
+                    final data = await Clipboard.getData(Clipboard.kTextPlain);
+                    if (data?.text != null) {
+                      urlController.text = data!.text!.trim();
+                    }
+                  },
+                ),
+              ),
+              maxLines: 2,
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text("Cancel"),
+          ),
+          FilledButton(
+            onPressed: () {
+              if (urlController.text.trim().isEmpty) return;
+              Navigator.pop(ctx, true);
+            },
+            child: const Text("Save"),
+          ),
+        ],
+      ),
+    );
+
+    if (saved == true) {
+      final cleanUrl = urlController.text.trim();
+      final cleanName = nameController.text.trim();
+
+      if (existing != null) {
+        setState(() {
+          existing.customName = cleanName;
+          existing.url = cleanUrl;
+        });
+      } else {
+        final newSub = SubscriptionProfile(
+          id: DateTime.now().millisecondsSinceEpoch.toString(),
+          customName: cleanName,
+          url: cleanUrl,
+        );
+        setState(() {
+          subscriptions.add(newSub);
+          activeSubIndex = subscriptions.length - 1;
+        });
+      }
+
+      await _saveSubscriptionsToStorage();
+      await refreshActiveSubscription();
+    }
+  }
+
+  Future<void> _confirmDeleteSubscription(int index) async {
+    if (index < 0 || index >= subscriptions.length) return;
+    final target = subscriptions[index];
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text("Delete Subscription"),
+        content: Text(
+            "\"${target.displayName}\" Subscription Link ကို ဖျက်မှာ သေချာပါသလား?"),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text("Cancel"),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.redAccent),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text("Delete", style: TextStyle(color: Colors.white)),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed == true) {
+      setState(() {
+        subscriptions.removeAt(index);
+        if (subscriptions.isEmpty) {
+          activeSubIndex = 0;
+        } else if (activeSubIndex >= subscriptions.length) {
+          activeSubIndex = subscriptions.length - 1;
+        }
+      });
+      await _saveSubscriptionsToStorage();
+      _loadActiveSubscriptionFromCache();
     }
   }
 
@@ -308,7 +476,7 @@ class _VpnHomePageState extends State<VpnHomePage> {
     }
 
     if (serverList.isEmpty) return;
-    final server = serverList[selectedIndex];
+    final server = serverList[selectedServerIndex];
     final configWithStats =
         _injectStatsConfig(server.v2rayUrl.getFullConfiguration());
 
@@ -318,54 +486,6 @@ class _VpnHomePageState extends State<VpnHomePage> {
         config: configWithStats,
         proxyOnly: false,
       );
-    }
-  }
-
-  Future<void> _showAddSubDialog() async {
-    final controller = TextEditingController(text: subUrl);
-    final result = await showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text("3X-UI Subscription Link"),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: controller,
-              decoration: InputDecoration(
-                hintText: "https://domain:2096/sub/...",
-                border: const OutlineInputBorder(),
-                suffixIcon: IconButton(
-                  icon: const Icon(Icons.paste),
-                  tooltip: "Paste",
-                  onPressed: () async {
-                    final data = await Clipboard.getData(Clipboard.kTextPlain);
-                    if (data?.text != null) {
-                      controller.text = data!.text!.trim();
-                    }
-                  },
-                ),
-              ),
-              maxLines: 2,
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text("Cancel"),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, controller.text.trim()),
-            child: const Text("Save & Update"),
-          ),
-        ],
-      ),
-    );
-
-    if (result != null && result.isNotEmpty) {
-      setState(() => subUrl = result);
-      await fetchSubscription();
     }
   }
 
@@ -394,47 +514,79 @@ class _VpnHomePageState extends State<VpnHomePage> {
   @override
   Widget build(BuildContext context) {
     final bool isConnected = currentStatus.state == "CONNECTED";
+    final SubscriptionProfile? currentSub =
+        subscriptions.isNotEmpty ? subscriptions[activeSubIndex] : null;
 
     return Scaffold(
       appBar: AppBar(
         title: const Text("3X-UI VPN"),
         actions: [
-          IconButton(
-            icon: const Icon(Icons.add_link),
-            tooltip: "Add Subscription Link",
-            onPressed: isConnected ? null : _showAddSubDialog,
+          FilledButton.tonalIcon(
+            onPressed: isConnected ? null : () => _showSubscriptionDialog(),
+            icon: const Icon(Icons.add, size: 18),
+            label: const Text("Add Link"),
           ),
+          const SizedBox(width: 8),
           IconButton(
             icon: const Icon(Icons.refresh),
-            tooltip: "Update Subscription",
-            onPressed: (isLoading || isConnected || subUrl.isEmpty)
+            tooltip: "Update Current Subscription",
+            onPressed: (isLoading || isConnected || currentSub == null)
                 ? null
-                : fetchSubscription,
+                : refreshActiveSubscription,
           ),
         ],
       ),
       body: RefreshIndicator(
-        onRefresh: fetchSubscription,
+        onRefresh: refreshActiveSubscription,
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
-            // 1. Subscription Link မထည့်ရသေးပါက ပြသမည့် Card
-            if (subUrl.isEmpty)
+            // 1. Subscription Tabs (တစ်ခုထက်ပိုပါက ပြောင်းသုံးရန်)
+            if (subscriptions.isNotEmpty) ...[
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: List.generate(subscriptions.length, (index) {
+                    final sub = subscriptions[index];
+                    final isSelected = index == activeSubIndex;
+                    return Padding(
+                      padding: const EdgeInsets.only(right: 8, bottom: 10),
+                      child: ChoiceChip(
+                        label: Text(sub.displayName),
+                        selected: isSelected,
+                        onSelected: isConnected
+                            ? null
+                            : (selected) async {
+                                if (selected && activeSubIndex != index) {
+                                  setState(() => activeSubIndex = index);
+                                  await _saveSubscriptionsToStorage();
+                                  _loadActiveSubscriptionFromCache();
+                                }
+                              },
+                      ),
+                    );
+                  }),
+                ),
+              ),
+            ],
+
+            // Subscription မရှိသေးပါက ပြသမည့် Card
+            if (subscriptions.isEmpty)
               Card(
                 child: Padding(
-                  padding: const EdgeInsets.all(20),
+                  padding: const EdgeInsets.all(24),
                   child: Column(
                     children: [
-                      const Icon(Icons.link_off, size: 42, color: Colors.amber),
-                      const SizedBox(height: 10),
+                      const Icon(Icons.link_off, size: 46, color: Colors.amber),
+                      const SizedBox(height: 12),
                       const Text(
                         "Subscription Link မထည့်ရသေးပါ",
                         style: TextStyle(
                             fontSize: 16, fontWeight: FontWeight.bold),
                       ),
-                      const SizedBox(height: 12),
+                      const SizedBox(height: 14),
                       FilledButton.icon(
-                        onPressed: _showAddSubDialog,
+                        onPressed: () => _showSubscriptionDialog(),
                         icon: const Icon(Icons.add),
                         label: const Text("Add Subscription Link"),
                       ),
@@ -445,7 +597,7 @@ class _VpnHomePageState extends State<VpnHomePage> {
 
             if (isLoading)
               const Padding(
-                padding: EdgeInsets.symmetric(vertical: 12),
+                padding: EdgeInsets.symmetric(vertical: 10),
                 child: LinearProgressIndicator(),
               ),
 
@@ -454,15 +606,15 @@ class _VpnHomePageState extends State<VpnHomePage> {
                 margin: const EdgeInsets.only(bottom: 12),
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
-                  color: Colors.red.withOpacity(0.15),
+                  color: Colors.red.withAlpha(45),
                   borderRadius: BorderRadius.circular(10),
                 ),
                 child: Text(errorMsg,
                     style: const TextStyle(color: Colors.redAccent)),
               ),
 
-            // 2. 3X-UI Subscription Info Card (Data Usage & Expiry)
-            if (subInfo != null)
+            // 2. Active Subscription Info Card (Data Usage, Expiry, Edit & Delete)
+            if (currentSub != null && activeStats != null)
               Card(
                 elevation: 2,
                 child: Padding(
@@ -476,16 +628,28 @@ class _VpnHomePageState extends State<VpnHomePage> {
                           const SizedBox(width: 8),
                           Expanded(
                             child: Text(
-                              subInfo!.title,
+                              currentSub.displayName,
                               style: const TextStyle(
                                   fontSize: 16, fontWeight: FontWeight.bold),
                               overflow: TextOverflow.ellipsis,
                             ),
                           ),
-                          TextButton.icon(
-                            onPressed: isConnected ? null : _showAddSubDialog,
-                            icon: const Icon(Icons.edit, size: 16),
-                            label: const Text("Change"),
+                          IconButton(
+                            icon: const Icon(Icons.edit, size: 20),
+                            tooltip: "Edit Link",
+                            onPressed: isConnected
+                                ? null
+                                : () => _showSubscriptionDialog(
+                                    existing: currentSub),
+                          ),
+                          IconButton(
+                            icon: const Icon(Icons.delete_outline,
+                                size: 20, color: Colors.redAccent),
+                            tooltip: "Delete Link",
+                            onPressed: isConnected
+                                ? null
+                                : () =>
+                                    _confirmDeleteSubscription(activeSubIndex),
                           ),
                         ],
                       ),
@@ -493,21 +657,21 @@ class _VpnHomePageState extends State<VpnHomePage> {
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Text("Used: ${_formatBytes(subInfo!.used)}"),
+                          Text("Used: ${_formatBytes(activeStats!.used)}"),
                           Text(
-                            subInfo!.total > 0
-                                ? "Total: ${_formatBytes(subInfo!.total)}"
+                            activeStats!.total > 0
+                                ? "Total: ${_formatBytes(activeStats!.total)}"
                                 : "Total: Unlimited",
                             style: const TextStyle(fontWeight: FontWeight.w600),
                           ),
                         ],
                       ),
                       const SizedBox(height: 8),
-                      if (subInfo!.total > 0) ...[
+                      if (activeStats!.total > 0) ...[
                         ClipRRect(
                           borderRadius: BorderRadius.circular(6),
                           child: LinearProgressIndicator(
-                            value: (subInfo!.used / subInfo!.total)
+                            value: (activeStats!.used / activeStats!.total)
                                 .clamp(0.0, 1.0),
                             minHeight: 8,
                             backgroundColor: Colors.grey.shade800,
@@ -515,13 +679,13 @@ class _VpnHomePageState extends State<VpnHomePage> {
                         ),
                         const SizedBox(height: 8),
                         Text(
-                          "Remaining: ${_formatBytes(subInfo!.remaining)}",
+                          "Remaining: ${_formatBytes(activeStats!.remaining)}",
                           style: const TextStyle(color: Colors.tealAccent),
                         ),
                       ],
                       const SizedBox(height: 4),
                       Text(
-                        "Expire: ${_formatExpireDate(subInfo!.expire)}",
+                        "Expire: ${_formatExpireDate(activeStats!.expire)}",
                         style: TextStyle(
                             fontSize: 13, color: Colors.grey.shade300),
                       ),
@@ -584,7 +748,6 @@ class _VpnHomePageState extends State<VpnHomePage> {
                       ),
                     ),
                     const SizedBox(height: 16),
-                    // Live Speed Row
                     Row(
                       children: [
                         Expanded(
@@ -619,7 +782,7 @@ class _VpnHomePageState extends State<VpnHomePage> {
 
             const SizedBox(height: 16),
 
-            // 4. Server List + Ping Header
+            // 4. Server List + Ping
             if (serverList.isNotEmpty) ...[
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -639,7 +802,7 @@ class _VpnHomePageState extends State<VpnHomePage> {
               const SizedBox(height: 6),
               ...List.generate(serverList.length, (index) {
                 final node = serverList[index];
-                final isSelected = index == selectedIndex;
+                final isSelected = index == selectedServerIndex;
 
                 return Card(
                   shape: RoundedRectangleBorder(
@@ -652,7 +815,7 @@ class _VpnHomePageState extends State<VpnHomePage> {
                   child: ListTile(
                     onTap: isConnected
                         ? null
-                        : () => setState(() => selectedIndex = index),
+                        : () => setState(() => selectedServerIndex = index),
                     leading: CircleAvatar(
                       backgroundColor:
                           isSelected ? Colors.teal : Colors.grey.shade800,
