@@ -67,11 +67,11 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
-      - name: Build Release APK
-        run: flutter build apk --release --split-per-abi
+      - name: Build Universal Release APK
+        run: flutter build apk --release
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: vpn-release-apks
-          path: build/app/outputs/flutter-apk/*.apk
+          name: vpn-universal-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
