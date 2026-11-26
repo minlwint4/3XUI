@@ -22,15 +22,18 @@ jobs:
         with:
           channel: 'stable'
 
-      - name: Generate Android project and configure native libs
+      - name: Generate Android project and configure App Name & Native Libs
         run: |
           flutter create --platforms=android .
           python3 -c '
-          import os
+          import os, re
 
           manifest_path = "android/app/src/main/AndroidManifest.xml"
           with open(manifest_path, "r") as f:
               manifest = f.read()
+
+          # App နာမည်ကို DP NET သို့ ပြောင်းလဲခြင်း
+          manifest = re.sub(r"android:label=\"[^\"]*\"", "android:label=\"DP NET\"", manifest, count=1)
 
           perms = """    <uses-permission android:name="android.permission.INTERNET" />
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
@@ -67,11 +70,19 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
+      - name: Apply DP NET App Icon
+        run: |
+          mkdir -p assets
+          find . -maxdepth 2 -iname "dp_net.jp*g" -exec cp {} assets/dp_net.jpg \;
+          if [ -f assets/dp_net.jpg ]; then
+            dart run flutter_launcher_icons
+          fi
+
       - name: Build Universal Release APK
         run: flutter build apk --release
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: vpn-universal-apk
+          name: dp-net-universal-apk
           path: build/app/outputs/flutter-apk/app-release.apk
