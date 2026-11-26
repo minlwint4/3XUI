@@ -27,6 +27,7 @@ class SubscriptionProfile {
   String rawBody;
   String? userInfoHeader;
   String? titleHeader;
+  String firstRemark;
 
   SubscriptionProfile({
     required this.id,
@@ -35,25 +36,53 @@ class SubscriptionProfile {
     this.rawBody = "",
     this.userInfoHeader,
     this.titleHeader,
+    this.firstRemark = "",
   });
 
-  String get displayName {
-    if (customName.trim().isNotEmpty) return customName.trim();
+  // Link / Subscription ထဲမှ အလိုအလျောက် ရယူမည့်အမည်
+  String get autoName {
     if (titleHeader != null && titleHeader!.trim().isNotEmpty) {
       final trimmed = titleHeader!.trim();
       if (trimmed.startsWith('base64:')) {
         try {
           final b64 = trimmed.substring(7).trim();
-          return utf8.decode(base64.decode(base64.normalize(b64)));
+          final decoded = utf8.decode(base64.decode(base64.normalize(b64)));
+          if (decoded.trim().isNotEmpty) return decoded.trim();
         } catch (_) {}
       }
       try {
-        return Uri.decodeComponent(trimmed);
+        final decoded = Uri.decodeComponent(trimmed);
+        if (decoded.trim().isNotEmpty) return decoded.trim();
       } catch (_) {
         return trimmed;
       }
     }
+
+    if (firstRemark.trim().isNotEmpty) {
+      return firstRemark.trim();
+    }
+
+    final uri = Uri.tryParse(url.trim());
+    if (uri != null) {
+      if (uri.fragment.trim().isNotEmpty) {
+        try {
+          return Uri.decodeComponent(uri.fragment.trim());
+        } catch (_) {
+          return uri.fragment.trim();
+        }
+      }
+      if (uri.pathSegments.isNotEmpty && uri.pathSegments.last.isNotEmpty) {
+        return uri.pathSegments.last;
+      }
+    }
+
     return "Subscription #${id.substring(id.length - 4)}";
+  }
+
+  // Edit လုပ်ထားသော Custom Name ရှိပါက ၎င်းကိုပြမည်၊ မရှိပါက autoName ကိုပြမည်
+  String get displayName {
+    if (customName.trim().isNotEmpty) return customName.trim();
+    return autoName;
   }
 
   Map<String, dynamic> toJson() => {
@@ -63,6 +92,7 @@ class SubscriptionProfile {
         'rawBody': rawBody,
         'userInfoHeader': userInfoHeader,
         'titleHeader': titleHeader,
+        'firstRemark': firstRemark,
       };
 
   factory SubscriptionProfile.fromJson(Map<String, dynamic> json) {
@@ -73,6 +103,7 @@ class SubscriptionProfile {
       rawBody: json['rawBody'] ?? "",
       userInfoHeader: json['userInfoHeader'],
       titleHeader: json['titleHeader'],
+      firstRemark: json['firstRemark'] ?? "",
     );
   }
 }
@@ -272,6 +303,10 @@ class _VpnHomePageState extends State<VpnHomePage> {
       } catch (_) {}
     }
 
+    if (parsed.isNotEmpty) {
+      sub.firstRemark = parsed.first.v2rayUrl.remark;
+    }
+
     setState(() {
       activeStats = _parseUserInfoHeader(sub.userInfoHeader);
       serverList = parsed;
@@ -303,8 +338,8 @@ class _VpnHomePageState extends State<VpnHomePage> {
             response.headers['x-subscription-userinfo'];
         sub.titleHeader = response.headers['profile-title'];
 
-        await _saveSubscriptionsToStorage();
         _loadActiveSubscriptionFromCache();
+        await _saveSubscriptionsToStorage();
       } else {
         setState(() => errorMsg = "Server Error: HTTP ${response.statusCode}");
       }
@@ -315,29 +350,31 @@ class _VpnHomePageState extends State<VpnHomePage> {
     }
   }
 
+  // စထည့်လျှင် URL တစ်ခုတည်းသာ တောင်းမည်၊ Edit လုပ်မှသာ Name ပြင်ခွင့်ပေးမည်
   Future<void> _showSubscriptionDialog({SubscriptionProfile? existing}) async {
+    final bool isEdit = existing != null;
     final nameController =
-        TextEditingController(text: existing?.customName ?? "");
-    final urlController = TextEditingController(text: existing?.url ?? "");
+        TextEditingController(text: isEdit ? existing.displayName : "");
+    final urlController =
+        TextEditingController(text: isEdit ? existing.url : "");
 
     final saved = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text(existing == null
-            ? "Add Subscription Link"
-            : "Edit Subscription Link"),
+        title: Text(isEdit ? "Edit Subscription" : "Add Subscription Link"),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            TextField(
-              controller: nameController,
-              decoration: const InputDecoration(
-                labelText: "Name (Optional)",
-                hintText: "ဥပမာ - VIP Server",
-                border: OutlineInputBorder(),
+            if (isEdit) ...[
+              TextField(
+                controller: nameController,
+                decoration: const InputDecoration(
+                  labelText: "Name",
+                  border: OutlineInputBorder(),
+                ),
               ),
-            ),
-            const SizedBox(height: 12),
+              const SizedBox(height: 12),
+            ],
             TextField(
               controller: urlController,
               decoration: InputDecoration(
@@ -377,17 +414,18 @@ class _VpnHomePageState extends State<VpnHomePage> {
 
     if (saved == true) {
       final cleanUrl = urlController.text.trim();
-      final cleanName = nameController.text.trim();
 
-      if (existing != null) {
+      if (isEdit) {
+        final editedName = nameController.text.trim();
         setState(() {
-          existing.customName = cleanName;
+          existing.customName =
+              (editedName == existing.autoName) ? "" : editedName;
           existing.url = cleanUrl;
         });
       } else {
         final newSub = SubscriptionProfile(
           id: DateTime.now().millisecondsSinceEpoch.toString(),
-          customName: cleanName,
+          customName: "",
           url: cleanUrl,
         );
         setState(() {
@@ -542,7 +580,7 @@ class _VpnHomePageState extends State<VpnHomePage> {
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
-            // 1. Subscription Tabs (တစ်ခုထက်ပိုပါက ပြောင်းသုံးရန်)
+            // 1. Subscription Tabs
             if (subscriptions.isNotEmpty) ...[
               SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
@@ -614,7 +652,7 @@ class _VpnHomePageState extends State<VpnHomePage> {
                     style: const TextStyle(color: Colors.redAccent)),
               ),
 
-            // 2. Active Subscription Info Card (Data Usage, Expiry, Edit & Delete)
+            // 2. Active Subscription Info Card (Edit နှိပ်မှ Name ပြင်နိုင်မည်)
             if (currentSub != null && activeStats != null)
               Card(
                 elevation: 2,
@@ -637,7 +675,7 @@ class _VpnHomePageState extends State<VpnHomePage> {
                           ),
                           IconButton(
                             icon: const Icon(Icons.edit, size: 20),
-                            tooltip: "Edit Link",
+                            tooltip: "Edit Name & Link",
                             onPressed: isConnected
                                 ? null
                                 : () => _showSubscriptionDialog(
