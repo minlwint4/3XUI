@@ -1,0 +1,77 @@
+name: Build VPN APK
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+
+      - name: Generate Android project and configure native libs
+        run: |
+          flutter create --platforms=android .
+          python3 -c '
+          import os
+
+          manifest_path = "android/app/src/main/AndroidManifest.xml"
+          with open(manifest_path, "r") as f:
+              manifest = f.read()
+
+          perms = """    <uses-permission android:name="android.permission.INTERNET" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n"""
+          if "FOREGROUND_SERVICE" not in manifest:
+              manifest = manifest.replace("<application", perms + "    <application", 1)
+          if "extractNativeLibs" not in manifest:
+              manifest = manifest.replace("<application", "<application\n        android:extractNativeLibs=\"true\"", 1)
+
+          with open(manifest_path, "w") as f:
+              f.write(manifest)
+
+          if os.path.exists("android/app/build.gradle.kts"):
+              gradle_path = "android/app/build.gradle.kts"
+              with open(gradle_path, "r") as f:
+                  gradle = f.read()
+              gradle = gradle.replace("minSdk = flutter.minSdkVersion", "minSdk = 21")
+              if "useLegacyPackaging" not in gradle:
+                  gradle += "\nandroid {\n    packaging {\n        jniLibs {\n            useLegacyPackaging = true\n        }\n    }\n}\n"
+              with open(gradle_path, "w") as f:
+                  f.write(gradle)
+          elif os.path.exists("android/app/build.gradle"):
+              gradle_path = "android/app/build.gradle"
+              with open(gradle_path, "r") as f:
+                  gradle = f.read()
+              gradle = gradle.replace("minSdkVersion flutter.minSdkVersion", "minSdkVersion 21")
+              gradle = gradle.replace("minSdk = flutter.minSdkVersion", "minSdk = 21")
+              if "useLegacyPackaging" not in gradle:
+                  gradle += "\nandroid {\n    packagingOptions {\n        jniLibs {\n            useLegacyPackaging = true\n        }\n    }\n}\n"
+              with open(gradle_path, "w") as f:
+                  f.write(gradle)
+          '
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Build Release APK
+        run: flutter build apk --release --split-per-abi
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: vpn-release-apks
+          path: build/app/outputs/flutter-apk/*.apk
