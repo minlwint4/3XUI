@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   runApp(MaterialApp(
+    title: 'DP NET',
     debugShowCheckedModeBanner: false,
     theme: ThemeData(
       colorScheme: ColorScheme.fromSeed(
@@ -519,7 +520,7 @@ class _VpnHomePageState extends State<VpnHomePage> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text("3X-UI VPN"),
+        title: const Text("DP NET"),
         actions: [
           FilledButton.tonalIcon(
             onPressed: isConnected ? null : () => _showSubscriptionDialog(),
