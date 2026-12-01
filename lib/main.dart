@@ -1,11 +1,14 @@
 import 'dart:convert';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_v2ray/flutter_v2ray.dart';
 import 'package:http/http.dart' as http;
+import 'package:image/image.dart' as img;
 import 'package:image_picker/image_picker.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:zxing2/qrcode.dart';
 
 void main() {
   runApp(MaterialApp(
@@ -150,6 +153,52 @@ class ServerNode {
   });
 }
 
+// 100% Offline Pure-Dart QR Image Decoder (Google Play Services / Internet မလိုပါ)
+Future<String?> decodeQrFromImageFile(XFile imageFile) async {
+  final bytes = await imageFile.readAsBytes();
+  final img.Image? decoded = img.decodeImage(bytes);
+  if (decoded == null) return null;
+
+  final int w = decoded.width;
+  final int h = decoded.height;
+  final normalPixels = Int32List(w * h);
+  final invertedPixels = Int32List(w * h);
+
+  for (int y = 0; y < h; y++) {
+    for (int x = 0; x < w; x++) {
+      final p = decoded.getPixel(x, y);
+      final r = p.r.toInt().clamp(0, 255);
+      final g = p.g.toInt().clamp(0, 255);
+      final b = p.b.toInt().clamp(0, 255);
+      final idx = y * w + x;
+      normalPixels[idx] = (0xFF << 24) | (r << 16) | (g << 8) | b;
+      invertedPixels[idx] =
+          (0xFF << 24) | ((255 - r) << 16) | ((255 - g) << 8) | (255 - b);
+    }
+  }
+
+  for (final px in [normalPixels, invertedPixels]) {
+    try {
+      final source = RGBLuminanceSource(w, h, px);
+      final bitmap = BinaryBitmap(HybridBinarizer(source));
+      final result = QRCodeReader().decode(bitmap);
+      if (result.text.trim().isNotEmpty) {
+        return result.text.trim();
+      }
+    } catch (_) {}
+
+    try {
+      final source = RGBLuminanceSource(w, h, px);
+      final bitmap = BinaryBitmap(GlobalHistogramBinarizer(source));
+      final result = QRCodeReader().decode(bitmap);
+      if (result.text.trim().isNotEmpty) {
+        return result.text.trim();
+      }
+    } catch (_) {}
+  }
+  return null;
+}
+
 class QrScannerPage extends StatefulWidget {
   const QrScannerPage({super.key});
 
@@ -160,6 +209,7 @@ class QrScannerPage extends StatefulWidget {
 class _QrScannerPageState extends State<QrScannerPage> {
   final MobileScannerController _controller = MobileScannerController(
     detectionSpeed: DetectionSpeed.noDuplicates,
+    formats: const [BarcodeFormat.qrCode],
   );
   bool _isCompleted = false;
   bool _isScanningGallery = false;
@@ -186,15 +236,10 @@ class _QrScannerPageState extends State<QrScannerPage> {
       final XFile? image = await picker.pickImage(source: ImageSource.gallery);
       if (image == null) return;
 
-      final BarcodeCapture? capture =
-          await _controller.analyzeImage(image.path);
-      if (capture != null && capture.barcodes.isNotEmpty) {
-        for (final barcode in capture.barcodes) {
-          if (barcode.rawValue != null && barcode.rawValue!.trim().isNotEmpty) {
-            _handleRawCode(barcode.rawValue);
-            return;
-          }
-        }
+      final qrText = await decodeQrFromImageFile(image);
+      if (qrText != null && qrText.isNotEmpty) {
+        _handleRawCode(qrText);
+        return;
       }
 
       if (mounted && !_isCompleted) {
@@ -209,7 +254,7 @@ class _QrScannerPageState extends State<QrScannerPage> {
       if (mounted && !_isCompleted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text("QR ဖတ်၍မရပါ: $e"),
+            content: Text("ပုံဖတ်၍မရပါ: $e"),
             backgroundColor: Colors.redAccent,
           ),
         );
@@ -243,6 +288,40 @@ class _QrScannerPageState extends State<QrScannerPage> {
         children: [
           MobileScanner(
             controller: _controller,
+            errorBuilder: (context, error, child) {
+              final detail = error.errorDetails?.message ?? error.errorCode.name;
+              return Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.videocam_off,
+                          size: 48, color: Colors.amber),
+                      const SizedBox(height: 12),
+                      const Text(
+                        "Camera QR Scanner စတင်၍မရပါ",
+                        style: TextStyle(
+                            fontSize: 16, fontWeight: FontWeight.bold),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        detail,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                            fontSize: 12, color: Colors.grey.shade400),
+                      ),
+                      const SizedBox(height: 16),
+                      const Text(
+                        "အောက်ပါခလုတ်မှတစ်ဆင့် Gallery ထဲက QR ပုံကို တိုက်ရိုက်ရွေးထည့်နိုင်ပါသည်",
+                        textAlign: TextAlign.center,
+                        style: TextStyle(fontSize: 13),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
             onDetect: (capture) {
               for (final barcode in capture.barcodes) {
                 if (barcode.rawValue != null &&
@@ -253,13 +332,15 @@ class _QrScannerPageState extends State<QrScannerPage> {
               }
             },
           ),
-          Center(
-            child: Container(
-              width: 250,
-              height: 250,
-              decoration: BoxDecoration(
-                border: Border.all(color: Colors.tealAccent, width: 3),
-                borderRadius: BorderRadius.circular(18),
+          IgnorePointer(
+            child: Center(
+              child: Container(
+                width: 250,
+                height: 250,
+                decoration: BoxDecoration(
+                  border: Border.all(color: Colors.tealAccent, width: 3),
+                  borderRadius: BorderRadius.circular(18),
+                ),
               ),
             ),
           ),
@@ -759,7 +840,6 @@ class _VpnHomePageState extends State<VpnHomePage> {
     await refreshActiveSubscription();
   }
 
-  // AppBar မှ QR ခလုတ်နှိပ်၍ တိုက်ရိုက် Scan ဖတ်ထည့်သွင်းခြင်း
   Future<void> _scanQrAndAddDirect() async {
     final scanned = await Navigator.of(context).push<String>(
       MaterialPageRoute(builder: (_) => const QrScannerPage()),
