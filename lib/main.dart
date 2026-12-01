@@ -8,7 +8,7 @@ import 'package:image/image.dart' as img;
 import 'package:image_picker/image_picker.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:zxing2/qrcode.dart';
+import 'package:zxing2/qrcode.dart' as zxing;
 
 void main() {
   runApp(MaterialApp(
@@ -179,18 +179,18 @@ Future<String?> decodeQrFromImageFile(XFile imageFile) async {
 
   for (final px in [normalPixels, invertedPixels]) {
     try {
-      final source = RGBLuminanceSource(w, h, px);
-      final bitmap = BinaryBitmap(HybridBinarizer(source));
-      final result = QRCodeReader().decode(bitmap);
+      final source = zxing.RGBLuminanceSource(w, h, px);
+      final bitmap = zxing.BinaryBitmap(zxing.HybridBinarizer(source));
+      final result = zxing.QRCodeReader().decode(bitmap);
       if (result.text.trim().isNotEmpty) {
         return result.text.trim();
       }
     } catch (_) {}
 
     try {
-      final source = RGBLuminanceSource(w, h, px);
-      final bitmap = BinaryBitmap(GlobalHistogramBinarizer(source));
-      final result = QRCodeReader().decode(bitmap);
+      final source = zxing.RGBLuminanceSource(w, h, px);
+      final bitmap = zxing.BinaryBitmap(zxing.GlobalHistogramBinarizer(source));
+      final result = zxing.QRCodeReader().decode(bitmap);
       if (result.text.trim().isNotEmpty) {
         return result.text.trim();
       }
@@ -288,8 +288,9 @@ class _QrScannerPageState extends State<QrScannerPage> {
         children: [
           MobileScanner(
             controller: _controller,
-            errorBuilder: (context, error, child) {
-              final detail = error.errorDetails?.message ?? error.errorCode.name;
+            errorBuilder: (context, error) {
+              final detail =
+                  error.errorDetails?.message ?? error.errorCode.name;
               return Center(
                 child: Padding(
                   padding: const EdgeInsets.all(24),
