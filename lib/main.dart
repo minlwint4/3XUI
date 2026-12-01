@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_v2ray/flutter_v2ray.dart';
 import 'package:http/http.dart' as http;
+import 'package:image_picker/image_picker.dart';
+import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -23,7 +25,7 @@ void main() {
 class SubscriptionProfile {
   final String id;
   String customName;
-  String url; // Subscription URL သို့မဟုတ် Direct Key(s)
+  String url;
   String rawBody;
   String? userInfoHeader;
   String? titleHeader;
@@ -148,6 +150,155 @@ class ServerNode {
   });
 }
 
+class QrScannerPage extends StatefulWidget {
+  const QrScannerPage({super.key});
+
+  @override
+  State<QrScannerPage> createState() => _QrScannerPageState();
+}
+
+class _QrScannerPageState extends State<QrScannerPage> {
+  final MobileScannerController _controller = MobileScannerController(
+    detectionSpeed: DetectionSpeed.noDuplicates,
+  );
+  bool _isCompleted = false;
+  bool _isScanningGallery = false;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _handleRawCode(String? rawValue) {
+    if (_isCompleted) return;
+    final cleaned = rawValue?.trim() ?? "";
+    if (cleaned.isEmpty) return;
+    _isCompleted = true;
+    Navigator.of(context).pop(cleaned);
+  }
+
+  Future<void> _scanFromGallery() async {
+    if (_isScanningGallery || _isCompleted) return;
+    setState(() => _isScanningGallery = true);
+    try {
+      final picker = ImagePicker();
+      final XFile? image = await picker.pickImage(source: ImageSource.gallery);
+      if (image == null) return;
+
+      final BarcodeCapture? capture =
+          await _controller.analyzeImage(image.path);
+      if (capture != null && capture.barcodes.isNotEmpty) {
+        for (final barcode in capture.barcodes) {
+          if (barcode.rawValue != null && barcode.rawValue!.trim().isNotEmpty) {
+            _handleRawCode(barcode.rawValue);
+            return;
+          }
+        }
+      }
+
+      if (mounted && !_isCompleted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text("ရွေးချယ်ထားသော ပုံထဲတွင် QR Code ရှာမတွေ့ပါ"),
+            backgroundColor: Colors.redAccent,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted && !_isCompleted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text("QR ဖတ်၍မရပါ: $e"),
+            backgroundColor: Colors.redAccent,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isScanningGallery = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.black,
+      appBar: AppBar(
+        title: const Text("Scan QR Code"),
+        backgroundColor: Colors.black87,
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.flash_on),
+            tooltip: "Flashlight",
+            onPressed: () => _controller.toggleTorch(),
+          ),
+          IconButton(
+            icon: const Icon(Icons.cameraswitch),
+            tooltip: "Switch Camera",
+            onPressed: () => _controller.switchCamera(),
+          ),
+        ],
+      ),
+      body: Stack(
+        children: [
+          MobileScanner(
+            controller: _controller,
+            onDetect: (capture) {
+              for (final barcode in capture.barcodes) {
+                if (barcode.rawValue != null &&
+                    barcode.rawValue!.trim().isNotEmpty) {
+                  _handleRawCode(barcode.rawValue);
+                  break;
+                }
+              }
+            },
+          ),
+          Center(
+            child: Container(
+              width: 250,
+              height: 250,
+              decoration: BoxDecoration(
+                border: Border.all(color: Colors.tealAccent, width: 3),
+                borderRadius: BorderRadius.circular(18),
+              ),
+            ),
+          ),
+          Positioned(
+            left: 20,
+            right: 20,
+            bottom: 36,
+            child: Column(
+              children: [
+                const Text(
+                  "3X-UI / VLESS / VMess / Outline QR Code ကို ချိန်ပါ",
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 13,
+                    shadows: [Shadow(blurRadius: 6, color: Colors.black)],
+                  ),
+                ),
+                const SizedBox(height: 14),
+                FilledButton.icon(
+                  onPressed: _isScanningGallery ? null : _scanFromGallery,
+                  icon: _isScanningGallery
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.photo_library),
+                  label: const Text("Gallery မှ QR ပုံရွေးမည်"),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class VpnHomePage extends StatefulWidget {
   const VpnHomePage({super.key});
 
@@ -246,7 +397,6 @@ class _VpnHomePageState extends State<VpnHomePage> {
     }
   }
 
-  // Outline (ss://) Static Key များကို သန့်စင်ပြီး Xray Config ပြောင်းပေးခြင်း
   ServerNode? _parseOutlineOrSsLink(String cleanLink) {
     try {
       String raw = cleanLink.substring(5).trim();
@@ -271,7 +421,6 @@ class _VpnHomePageState extends State<VpnHomePage> {
       String userInfo = raw.substring(0, atIdx);
       String hostPort = raw.substring(atIdx + 1);
 
-      // Outline တွင်ပါတတ်သော /?outline=1 သို့မဟုတ် ?prefix=... ကို ဖယ်ထုတ်ခြင်း
       final slashIdx = hostPort.indexOf('/');
       if (slashIdx != -1) hostPort = hostPort.substring(0, slashIdx);
       final qIdx = hostPort.indexOf('?');
@@ -305,7 +454,6 @@ class _VpnHomePageState extends State<VpnHomePage> {
         remark = "Outline ($host:$port)";
       }
 
-      // Standard SIP002 ss:// link ပြန်တည်ဆောက်၍ FlutterV2ray parser ဖြင့် အရင်စမ်းမည်
       final stdUserB64 = base64Encode(utf8.encode('$method:$password'));
       final normalizedSs =
           "ss://$stdUserB64@$host:$port#${Uri.encodeComponent(remark)}";
@@ -319,7 +467,6 @@ class _VpnHomePageState extends State<VpnHomePage> {
           configJson: v2.getFullConfiguration(),
         );
       } catch (_) {
-        // Fallback: Xray Shadowsocks JSON တိုက်ရိုက်တည်ဆောက်ခြင်း
         final fallbackCfg = jsonEncode({
           "log": {"loglevel": "warning"},
           "inbounds": [
@@ -383,7 +530,6 @@ class _VpnHomePageState extends State<VpnHomePage> {
     }
   }
 
-  // Outline Dynamic Key (ssconf://) မှ JSON/YAML response ကို ss:// ပြောင်းပေးခြင်း
   String _convertOutlineDynamicBodyToSs(String body, String originalUrl) {
     final trimmed = body.trim();
     if (trimmed.startsWith('ss://')) return trimmed;
@@ -410,7 +556,6 @@ class _VpnHomePageState extends State<VpnHomePage> {
         return "ss://$b64@$server:$port#${Uri.encodeComponent(tag)}";
       }
     } catch (_) {
-      // Simple YAML key: value parsing
       final map = <String, String>{};
       for (final line in LineSplitter.split(trimmed)) {
         final idx = line.indexOf(':');
@@ -548,7 +693,6 @@ class _VpnHomePageState extends State<VpnHomePage> {
     if (subscriptions.isEmpty) return;
     final sub = subscriptions[activeSubIndex];
 
-    // Direct VLESS / VMess / Trojan / Outline ss:// key ဖြစ်ပါက HTTP ဆွဲစရာမလိုဘဲ တိုက်ရိုက် Parse လုပ်မည်
     if (sub.isDirectKey) {
       sub.rawBody = sub.url.trim();
       sub.userInfoHeader = null;
@@ -597,7 +741,34 @@ class _VpnHomePageState extends State<VpnHomePage> {
     }
   }
 
-  // စထည့်လျှင် Link / Key တစ်ခုတည်းသာ တောင်းမည်၊ Edit နှိပ်မှသာ Name ပြင်ခွင့်ပေးမည်
+  Future<void> _addNewFromRawString(String rawInput) async {
+    final cleanInput = rawInput.trim();
+    if (cleanInput.isEmpty) return;
+
+    final newSub = SubscriptionProfile(
+      id: DateTime.now().millisecondsSinceEpoch.toString(),
+      customName: "",
+      url: cleanInput,
+    );
+    setState(() {
+      subscriptions.add(newSub);
+      activeSubIndex = subscriptions.length - 1;
+    });
+
+    await _saveSubscriptionsToStorage();
+    await refreshActiveSubscription();
+  }
+
+  // AppBar မှ QR ခလုတ်နှိပ်၍ တိုက်ရိုက် Scan ဖတ်ထည့်သွင်းခြင်း
+  Future<void> _scanQrAndAddDirect() async {
+    final scanned = await Navigator.of(context).push<String>(
+      MaterialPageRoute(builder: (_) => const QrScannerPage()),
+    );
+    if (scanned != null && scanned.trim().isNotEmpty) {
+      await _addNewFromRawString(scanned);
+    }
+  }
+
   Future<void> _showSubscriptionDialog({SubscriptionProfile? existing}) async {
     final bool isEdit = existing != null;
     final nameController =
@@ -625,18 +796,38 @@ class _VpnHomePageState extends State<VpnHomePage> {
             TextField(
               controller: urlController,
               decoration: InputDecoration(
-                labelText: "Subscription URL / VLESS / VMess / Outline *",
+                labelText: "Sub URL / VLESS / VMess / Outline *",
                 hintText: "https://... | vless://... | vmess://... | ss://...",
                 border: const OutlineInputBorder(),
-                suffixIcon: IconButton(
-                  icon: const Icon(Icons.paste),
-                  tooltip: "Paste",
-                  onPressed: () async {
-                    final data = await Clipboard.getData(Clipboard.kTextPlain);
-                    if (data?.text != null) {
-                      urlController.text = data!.text!.trim();
-                    }
-                  },
+                suffixIcon: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      icon: const Icon(Icons.qr_code_scanner),
+                      tooltip: "Scan QR",
+                      onPressed: () async {
+                        final scanned =
+                            await Navigator.of(ctx).push<String>(
+                          MaterialPageRoute(
+                              builder: (_) => const QrScannerPage()),
+                        );
+                        if (scanned != null && scanned.trim().isNotEmpty) {
+                          urlController.text = scanned.trim();
+                        }
+                      },
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.paste),
+                      tooltip: "Paste",
+                      onPressed: () async {
+                        final data =
+                            await Clipboard.getData(Clipboard.kTextPlain);
+                        if (data?.text != null) {
+                          urlController.text = data!.text!.trim();
+                        }
+                      },
+                    ),
+                  ],
                 ),
               ),
               maxLines: 3,
@@ -669,20 +860,11 @@ class _VpnHomePageState extends State<VpnHomePage> {
           existing.customName =
               (editedName == existing.autoName) ? "" : editedName;
         });
+        await _saveSubscriptionsToStorage();
+        await refreshActiveSubscription();
       } else {
-        final newSub = SubscriptionProfile(
-          id: DateTime.now().millisecondsSinceEpoch.toString(),
-          customName: "",
-          url: cleanInput,
-        );
-        setState(() {
-          subscriptions.add(newSub);
-          activeSubIndex = subscriptions.length - 1;
-        });
+        await _addNewFromRawString(cleanInput);
       }
-
-      await _saveSubscriptionsToStorage();
-      await refreshActiveSubscription();
     }
   }
 
@@ -803,12 +985,17 @@ class _VpnHomePageState extends State<VpnHomePage> {
       appBar: AppBar(
         title: const Text("DP NET"),
         actions: [
+          IconButton(
+            icon: const Icon(Icons.qr_code_scanner),
+            tooltip: "Scan QR Code",
+            onPressed: isConnected ? null : _scanQrAndAddDirect,
+          ),
           FilledButton.tonalIcon(
             onPressed: isConnected ? null : () => _showSubscriptionDialog(),
             icon: const Icon(Icons.add, size: 18),
             label: const Text("Add"),
           ),
-          const SizedBox(width: 8),
+          const SizedBox(width: 6),
           if (currentSub != null && !currentSub.isDirectKey)
             IconButton(
               icon: const Icon(Icons.refresh),
@@ -860,7 +1047,7 @@ class _VpnHomePageState extends State<VpnHomePage> {
                   padding: const EdgeInsets.all(24),
                   child: Column(
                     children: [
-                      const Icon(Icons.vpn_key_outlined,
+                      const Icon(Icons.qr_code_scanner,
                           size: 46, color: Colors.tealAccent),
                       const SizedBox(height: 12),
                       const Text(
@@ -871,16 +1058,27 @@ class _VpnHomePageState extends State<VpnHomePage> {
                       ),
                       const SizedBox(height: 6),
                       Text(
-                        "3X-UI Sub Link, VLESS, VMess, Trojan, Outline (ss://)",
+                        "QR Code ဖတ်၍ဖြစ်စေ၊ Link / Key Paste လုပ်၍ဖြစ်စေ ထည့်နိုင်ပါသည်",
                         textAlign: TextAlign.center,
                         style: TextStyle(
                             fontSize: 12, color: Colors.grey.shade400),
                       ),
-                      const SizedBox(height: 14),
-                      FilledButton.icon(
-                        onPressed: () => _showSubscriptionDialog(),
-                        icon: const Icon(Icons.add),
-                        label: const Text("Add Link / Key"),
+                      const SizedBox(height: 16),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          FilledButton.icon(
+                            onPressed: _scanQrAndAddDirect,
+                            icon: const Icon(Icons.qr_code_scanner),
+                            label: const Text("Scan QR"),
+                          ),
+                          const SizedBox(width: 10),
+                          OutlinedButton.icon(
+                            onPressed: () => _showSubscriptionDialog(),
+                            icon: const Icon(Icons.add),
+                            label: const Text("Paste Link"),
+                          ),
+                        ],
                       ),
                     ],
                   ),
