@@ -37,11 +37,17 @@ jobs:
           perms = """    <uses-permission android:name="android.permission.INTERNET" />
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
               <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-              <uses-permission android:name="android.permission.CAMERA" />\n"""
-          if "FOREGROUND_SERVICE" not in manifest:
+              <uses-permission android:name="android.permission.CAMERA" />
+              <uses-feature android:name="android.hardware.camera" android:required="false" />\n"""
+          if "android.permission.CAMERA" not in manifest:
               manifest = manifest.replace("<application", perms + "    <application", 1)
           if "extractNativeLibs" not in manifest:
               manifest = manifest.replace("<application", "<application\n        android:extractNativeLibs=\"true\"", 1)
+          if "com.google.mlkit.vision.DEPENDENCIES" not in manifest:
+              mlkit_meta = """        <meta-data
+                      android:name="com.google.mlkit.vision.DEPENDENCIES"
+                      android:value="barcode" />\n"""
+              manifest = manifest.replace("</application>", mlkit_meta + "    </application>", 1)
 
           with open(manifest_path, "w") as f:
               f.write(manifest)
@@ -51,6 +57,10 @@ jobs:
               with open(gradle_path, "r") as f:
                   gradle = f.read()
               gradle = gradle.replace("minSdk = flutter.minSdkVersion", "minSdk = 21")
+              gradle = gradle.replace(
+                  "signingConfig = signingConfigs.getByName(\"debug\")",
+                  "signingConfig = signingConfigs.getByName(\"debug\")\n            isMinifyEnabled = false\n            isShrinkResources = false"
+              )
               if "useLegacyPackaging" not in gradle:
                   gradle += "\nandroid {\n    packaging {\n        jniLibs {\n            useLegacyPackaging = true\n        }\n    }\n}\n"
               with open(gradle_path, "w") as f:
@@ -61,6 +71,10 @@ jobs:
                   gradle = f.read()
               gradle = gradle.replace("minSdkVersion flutter.minSdkVersion", "minSdkVersion 21")
               gradle = gradle.replace("minSdk = flutter.minSdkVersion", "minSdk = 21")
+              gradle = gradle.replace(
+                  "signingConfig signingConfigs.debug",
+                  "signingConfig signingConfigs.debug\n            minifyEnabled false\n            shrinkResources false"
+              )
               if "useLegacyPackaging" not in gradle:
                   gradle += "\nandroid {\n    packagingOptions {\n        jniLibs {\n            useLegacyPackaging = true\n        }\n    }\n}\n"
               with open(gradle_path, "w") as f:
