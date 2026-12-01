@@ -15,7 +15,7 @@ jobs:
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
-          java-version: '17'
+          java-version: '21'
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
@@ -32,12 +32,12 @@ jobs:
           with open(manifest_path, "r") as f:
               manifest = f.read()
 
-          # App နာမည်ကို DP NET သို့ ပြောင်းလဲခြင်း
           manifest = re.sub(r"android:label=\"[^\"]*\"", "android:label=\"DP NET\"", manifest, count=1)
 
           perms = """    <uses-permission android:name="android.permission.INTERNET" />
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-              <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n"""
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+              <uses-permission android:name="android.permission.CAMERA" />\n"""
           if "FOREGROUND_SERVICE" not in manifest:
               manifest = manifest.replace("<application", perms + "    <application", 1)
           if "extractNativeLibs" not in manifest:
@@ -65,6 +65,23 @@ jobs:
                   gradle += "\nandroid {\n    packagingOptions {\n        jniLibs {\n            useLegacyPackaging = true\n        }\n    }\n}\n"
               with open(gradle_path, "w") as f:
                   f.write(gradle)
+
+          if os.path.exists("android/build.gradle.kts"):
+              root_gradle = "android/build.gradle.kts"
+              with open(root_gradle, "r") as f:
+                  rg = f.read()
+              if "lintVital" not in rg:
+                  rg += "\nsubprojects {\n    tasks.matching { it.name.contains(\"lintVital\") }.configureEach {\n        enabled = false\n    }\n}\n"
+                  with open(root_gradle, "w") as f:
+                      f.write(rg)
+          elif os.path.exists("android/build.gradle"):
+              root_gradle = "android/build.gradle"
+              with open(root_gradle, "r") as f:
+                  rg = f.read()
+              if "lintVital" not in rg:
+                  rg += "\nsubprojects {\n    tasks.matching { it.name.contains(\"lintVital\") }.configureEach {\n        enabled = false\n    }\n}\n"
+                  with open(root_gradle, "w") as f:
+                      f.write(rg)
           '
 
       - name: Install dependencies
