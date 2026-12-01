@@ -288,7 +288,7 @@ class _QrScannerPageState extends State<QrScannerPage> {
         children: [
           MobileScanner(
             controller: _controller,
-            errorBuilder: (context, error) {
+            errorBuilder: (context, error, child) {
               final detail =
                   error.errorDetails?.message ?? error.errorCode.name;
               return Center(
