@@ -25,6 +25,179 @@ void main() {
   ));
 }
 
+// Profile Name နောက်တွင် တွဲပါတတ်သော Data လက်ကျန်နှင့် ရက်စွဲစာသားများကို ဖယ်ထုတ်ခြင်း
+String cleanProfileTitle(String raw) {
+  String s = raw.trim();
+  if (s.isEmpty) return s;
+
+  // လိုင်းခွဲ သို့မဟုတ် Separator (|, •, ｜) နောက်မှ stats စာသားများ ဖြတ်ထုတ်ခြင်း
+  s = s.split(RegExp(r'[\r\n|｜•·]')).first.trim();
+
+  // Stats emoji များ (📊, ⏳, 📅, 📦, ⬆️, ⬇️, 🔁, ♾, ⏰, 💾, ⚡) တွေ့ပါက ၎င်းနောက်ပိုင်း ဖြတ်ထုတ်ခြင်း
+  final emojiMatch = RegExp(r'[📊⏳📅📦🔋⬆️⬇️🔁♾🕒⏰📆💾📈📉]').firstMatch(s);
+  if (emojiMatch != null && emojiMatch.start > 0) {
+    s = s.substring(0, emojiMatch.start).trim();
+  }
+
+  // ကွင်းစကွင်းပိတ်ထဲရှိ Data / Days စာသားများ ဖယ်ထုတ်ခြင်း ဥပမာ (15GB / 50GB) (20d)
+  s = s.replaceAll(
+    RegExp(
+      r'[\(\[\{][^)\]\}]*(?:gb|mb|kb|tb|day|days|left|exp|expire|unlimited|ရက်|%|/\s*\d)[^)\]\}]*[\)\]\}]',
+      caseSensitive: false,
+    ),
+    '',
+  );
+
+  // နောက်ဆုံးတွင် တွဲကျန်နေသော Data / Days / Date စာသားများ ဖယ်ထုတ်ခြင်း
+  s = s.replaceAll(
+    RegExp(
+      r'([\s\-–—_,:/]+(\d+(\.\d+)?\s*(tb|gb|mb|kb|b|d|day|days|hr|hrs|h|ရက်)\b|unlimited|expired|remaining|left|used|total|\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d+(\.\d+)?\s*/\s*\d+(\.\d+)?\s*(tb|gb|mb|kb)?))+$',
+      caseSensitive: false,
+    ),
+    '',
+  );
+
+  // ရှေ့နောက် ကျန်နေသော သင်္ကေတပိုများ သန့်စင်ခြင်း
+  s = s.replaceAll(RegExp(r'^[\s\-–—_:,/|]+|[\s\-–—_:,/|]+$'), '').trim();
+
+  return s.isNotEmpty ? s : raw.trim();
+}
+
+// Country Code ကို SG, Thai စသည့် အတိုကောက်ပုံစံ ပြောင်းပေးခြင်း
+String formatCountryCode(String code) {
+  final c = code.trim().toUpperCase();
+  switch (c) {
+    case 'SG':
+      return 'SG';
+    case 'TH':
+      return 'Thai';
+    case 'GB':
+      return 'UK';
+    case 'JP':
+      return 'JP';
+    case 'US':
+      return 'US';
+    case 'HK':
+      return 'HK';
+    case 'KR':
+      return 'KR';
+    case 'DE':
+      return 'DE';
+    case 'NL':
+      return 'NL';
+    case 'VN':
+      return 'VN';
+    case 'MY':
+      return 'MY';
+    case 'ID':
+      return 'ID';
+    case 'IN':
+      return 'IN';
+    case 'TW':
+      return 'TW';
+    case 'FR':
+      return 'FR';
+    case 'CA':
+      return 'CA';
+    case 'AU':
+      return 'AU';
+    case 'MM':
+      return 'MM';
+    default:
+      return c;
+  }
+}
+
+// Server Remark / Host ထဲမှ နိုင်ငံ (SG, Thai စသည်) ကို ရှာဖွေခြင်း
+String detectCountryFromText(String text) {
+  if (text.trim().isEmpty) return "";
+  final t = text;
+  final lower = text.toLowerCase();
+
+  if (t.contains('🇸🇬') ||
+      lower.contains('singapore') ||
+      RegExp(r'(^|[^a-z])sg([^a-z]|$)').hasMatch(lower)) {
+    return 'SG';
+  }
+  if (t.contains('🇹🇭') ||
+      lower.contains('thailand') ||
+      lower.contains('thai') ||
+      lower.contains('bangkok') ||
+      RegExp(r'(^|[^a-z])(th|bkk)([^a-z]|$)').hasMatch(lower)) {
+    return 'Thai';
+  }
+  if (t.contains('🇯🇵') ||
+      lower.contains('japan') ||
+      lower.contains('tokyo') ||
+      lower.contains('osaka') ||
+      RegExp(r'(^|[^a-z])jp([^a-z]|$)').hasMatch(lower)) {
+    return 'JP';
+  }
+  if (t.contains('🇺🇸') ||
+      lower.contains('united states') ||
+      lower.contains('america') ||
+      RegExp(r'(^|[^a-z])(us|usa)([^a-z]|$)').hasMatch(lower)) {
+    return 'US';
+  }
+  if (t.contains('🇭🇰') ||
+      lower.contains('hong kong') ||
+      lower.contains('hongkong') ||
+      RegExp(r'(^|[^a-z])hk([^a-z]|$)').hasMatch(lower)) {
+    return 'HK';
+  }
+  if (t.contains('🇬🇧') ||
+      lower.contains('united kingdom') ||
+      lower.contains('london') ||
+      RegExp(r'(^|[^a-z])uk([^a-z]|$)').hasMatch(lower)) {
+    return 'UK';
+  }
+  if (t.contains('🇩🇪') ||
+      lower.contains('germany') ||
+      lower.contains('frankfurt') ||
+      RegExp(r'(^|[^a-z])de([^a-z]|$)').hasMatch(lower)) {
+    return 'DE';
+  }
+  if (t.contains('🇰🇷') ||
+      lower.contains('korea') ||
+      lower.contains('seoul') ||
+      RegExp(r'(^|[^a-z])kr([^a-z]|$)').hasMatch(lower)) {
+    return 'KR';
+  }
+  if (t.contains('🇳🇱') ||
+      lower.contains('netherlands') ||
+      lower.contains('amsterdam') ||
+      RegExp(r'(^|[^a-z])nl([^a-z]|$)').hasMatch(lower)) {
+    return 'NL';
+  }
+  if (t.contains('🇻🇳') ||
+      lower.contains('vietnam') ||
+      RegExp(r'(^|[^a-z])vn([^a-z]|$)').hasMatch(lower)) {
+    return 'VN';
+  }
+  if (t.contains('🇲🇾') || lower.contains('malaysia')) {
+    return 'MY';
+  }
+  if (t.contains('🇮🇳') || lower.contains('india') || lower.contains('mumbai')) {
+    return 'IN';
+  }
+  if (t.contains('🇮🇩') || lower.contains('indonesia') || lower.contains('jakarta')) {
+    return 'ID';
+  }
+  if (t.contains('🇹🇼') || lower.contains('taiwan') || lower.contains('taipei')) {
+    return 'TW';
+  }
+  if (t.contains('🇦🇺') || lower.contains('australia') || lower.contains('sydney')) {
+    return 'AU';
+  }
+  if (t.contains('🇫🇷') || lower.contains('france') || lower.contains('paris')) {
+    return 'FR';
+  }
+  if (t.contains('🇨🇦') || lower.contains('canada') || lower.contains('toronto')) {
+    return 'CA';
+  }
+  return "";
+}
+
 class SubscriptionProfile {
   final String id;
   String customName;
@@ -58,32 +231,36 @@ class SubscriptionProfile {
         try {
           final b64 = trimmed.substring(7).trim();
           final decoded = utf8.decode(base64.decode(base64.normalize(b64)));
-          if (decoded.trim().isNotEmpty) return decoded.trim();
+          final cleaned = cleanProfileTitle(decoded);
+          if (cleaned.isNotEmpty) return cleaned;
         } catch (_) {}
       }
       try {
         final decoded = Uri.decodeComponent(trimmed);
-        if (decoded.trim().isNotEmpty) return decoded.trim();
+        final cleaned = cleanProfileTitle(decoded);
+        if (cleaned.isNotEmpty) return cleaned;
       } catch (_) {
-        return trimmed;
+        final cleaned = cleanProfileTitle(trimmed);
+        if (cleaned.isNotEmpty) return cleaned;
       }
     }
 
     if (firstRemark.trim().isNotEmpty) {
-      return firstRemark.trim();
+      final cleaned = cleanProfileTitle(firstRemark);
+      if (cleaned.isNotEmpty) return cleaned;
     }
 
     final uri = Uri.tryParse(url.trim());
     if (uri != null) {
       if (uri.fragment.trim().isNotEmpty) {
         try {
-          return Uri.decodeComponent(uri.fragment.trim());
+          return cleanProfileTitle(Uri.decodeComponent(uri.fragment.trim()));
         } catch (_) {
-          return uri.fragment.trim();
+          return cleanProfileTitle(uri.fragment.trim());
         }
       }
       if (uri.pathSegments.isNotEmpty && uri.pathSegments.last.isNotEmpty) {
-        return uri.pathSegments.last;
+        return cleanProfileTitle(uri.pathSegments.last);
       }
     }
 
@@ -139,7 +316,9 @@ class ServerNode {
   final String rawLink;
   final String remark;
   final String protocol;
+  final String host;
   final String configJson;
+  String countryLabel;
   int? pingMs;
   bool isPinging;
 
@@ -147,13 +326,15 @@ class ServerNode {
     required this.rawLink,
     required this.remark,
     required this.protocol,
+    required this.host,
     required this.configJson,
+    this.countryLabel = "",
     this.pingMs,
     this.isPinging = false,
   });
 }
 
-// 100% Offline Pure-Dart QR Image Decoder (Google Play Services / Internet မလိုပါ)
+// 100% Offline Pure-Dart QR Image Decoder
 Future<String?> decodeQrFromImageFile(XFile imageFile) async {
   final bytes = await imageFile.readAsBytes();
   final img.Image? decoded = img.decodeImage(bytes);
@@ -399,6 +580,7 @@ class _VpnHomePageState extends State<VpnHomePage> {
   List<ServerNode> serverList = [];
   int selectedServerIndex = 0;
 
+  Map<String, String> hostCountryCache = {};
   bool isLoading = false;
   String errorMsg = "";
 
@@ -424,6 +606,15 @@ class _VpnHomePageState extends State<VpnHomePage> {
     final prefs = await SharedPreferences.getInstance();
     final savedListJson = prefs.getString('subscriptions_list');
     final savedIndex = prefs.getInt('active_sub_index') ?? 0;
+    final savedCountriesJson = prefs.getString('host_country_cache');
+
+    if (savedCountriesJson != null && savedCountriesJson.isNotEmpty) {
+      try {
+        final Map<String, dynamic> decodedMap = jsonDecode(savedCountriesJson);
+        hostCountryCache =
+            decodedMap.map((k, v) => MapEntry(k, v.toString()));
+      } catch (_) {}
+    }
 
     if (savedListJson != null && savedListJson.isNotEmpty) {
       try {
@@ -447,6 +638,11 @@ class _VpnHomePageState extends State<VpnHomePage> {
     final encoded = jsonEncode(subscriptions.map((e) => e.toJson()).toList());
     await prefs.setString('subscriptions_list', encoded);
     await prefs.setInt('active_sub_index', activeSubIndex);
+  }
+
+  Future<void> _saveCountryCache() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('host_country_cache', jsonEncode(hostCountryCache));
   }
 
   String _decodeBase64Flexible(String input) {
@@ -536,6 +732,10 @@ class _VpnHomePageState extends State<VpnHomePage> {
         remark = "Outline ($host:$port)";
       }
 
+      final detectedCountry = detectCountryFromText(remark).isNotEmpty
+          ? detectCountryFromText(remark)
+          : (hostCountryCache[host] ?? "");
+
       final stdUserB64 = base64Encode(utf8.encode('$method:$password'));
       final normalizedSs =
           "ss://$stdUserB64@$host:$port#${Uri.encodeComponent(remark)}";
@@ -546,6 +746,8 @@ class _VpnHomePageState extends State<VpnHomePage> {
           rawLink: cleanLink,
           remark: v2.remark.isNotEmpty ? v2.remark : remark,
           protocol: "OUTLINE",
+          host: host,
+          countryLabel: detectedCountry,
           configJson: v2.getFullConfiguration(),
         );
       } catch (_) {
@@ -604,6 +806,8 @@ class _VpnHomePageState extends State<VpnHomePage> {
           rawLink: cleanLink,
           remark: remark,
           protocol: "OUTLINE",
+          host: host,
+          countryLabel: detectedCountry,
           configJson: fallbackCfg,
         );
       }
@@ -664,6 +868,21 @@ class _VpnHomePageState extends State<VpnHomePage> {
     return trimmed;
   }
 
+  String _extractHostFromLink(String cleanLink) {
+    final lower = cleanLink.toLowerCase();
+    try {
+      if (lower.startsWith('vmess://')) {
+        final decoded = _decodeBase64Flexible(cleanLink.substring(8));
+        final Map<String, dynamic> m = jsonDecode(decoded);
+        return (m['add'] ?? '').toString().trim();
+      }
+      final uri = Uri.tryParse(cleanLink);
+      return uri?.host ?? "";
+    } catch (_) {
+      return "";
+    }
+  }
+
   ServerNode? _parseSingleLink(String line) {
     final cleanLink = line.trim();
     if (cleanLink.isEmpty) return null;
@@ -679,10 +898,18 @@ class _VpnHomePageState extends State<VpnHomePage> {
       try {
         final v2rayUrl = FlutterV2ray.parseFromURL(cleanLink);
         final proto = cleanLink.split('://').first.toUpperCase();
+        final host = _extractHostFromLink(cleanLink);
+        final remark = v2rayUrl.remark.isNotEmpty ? v2rayUrl.remark : proto;
+        final country = detectCountryFromText(remark).isNotEmpty
+            ? detectCountryFromText(remark)
+            : (hostCountryCache[host] ?? "");
+
         return ServerNode(
           rawLink: cleanLink,
-          remark: v2rayUrl.remark.isNotEmpty ? v2rayUrl.remark : proto,
+          remark: remark,
           protocol: proto,
+          host: host,
+          countryLabel: country,
           configJson: v2rayUrl.getFullConfiguration(),
         );
       } catch (_) {
@@ -690,6 +917,42 @@ class _VpnHomePageState extends State<VpnHomePage> {
       }
     }
     return null;
+  }
+
+  // Remark ထဲတွင် နိုင်ငံမပါသော Server များအတွက် IP/Domain မှ SG, Thai စသဖြင့် အလိုအလျောက် ရှာဖွေခြင်း
+  Future<void> _resolveMissingServerCountries(List<ServerNode> nodes) async {
+    bool cacheUpdated = false;
+    for (final node in nodes) {
+      if (node.countryLabel.isNotEmpty || node.host.isEmpty) continue;
+
+      if (hostCountryCache.containsKey(node.host)) {
+        node.countryLabel = hostCountryCache[node.host]!;
+        continue;
+      }
+
+      try {
+        final resp = await http
+            .get(Uri.parse(
+                'http://ip-api.com/json/${Uri.encodeComponent(node.host)}?fields=status,countryCode'))
+            .timeout(const Duration(seconds: 5));
+        if (resp.statusCode == 200) {
+          final data = jsonDecode(resp.body);
+          if (data['status'] == 'success' && data['countryCode'] != null) {
+            final formatted =
+                formatCountryCode(data['countryCode'].toString());
+            if (formatted.isNotEmpty) {
+              hostCountryCache[node.host] = formatted;
+              node.countryLabel = formatted;
+              cacheUpdated = true;
+              if (mounted) setState(() {});
+            }
+          }
+        }
+      } catch (_) {}
+    }
+    if (cacheUpdated) {
+      await _saveCountryCache();
+    }
   }
 
   SubscriptionStats _parseUserInfoHeader(String? header) {
@@ -769,6 +1032,10 @@ class _VpnHomePageState extends State<VpnHomePage> {
           ? "ထည့်သွင်းထားသော Link / Key မှန်ကန်မှု မရှိပါ"
           : "";
     });
+
+    if (parsed.isNotEmpty) {
+      _resolveMissingServerCountries(parsed);
+    }
   }
 
   Future<void> refreshActiveSubscription() async {
@@ -887,8 +1154,7 @@ class _VpnHomePageState extends State<VpnHomePage> {
                       icon: const Icon(Icons.qr_code_scanner),
                       tooltip: "Scan QR",
                       onPressed: () async {
-                        final scanned =
-                            await Navigator.of(ctx).push<String>(
+                        final scanned = await Navigator.of(ctx).push<String>(
                           MaterialPageRoute(
                               builder: (_) => const QrScannerPage()),
                         );
@@ -1023,11 +1289,18 @@ class _VpnHomePageState extends State<VpnHomePage> {
 
     if (serverList.isEmpty) return;
     final server = serverList[selectedServerIndex];
+    final currentProfileName = subscriptions.isNotEmpty
+        ? subscriptions[activeSubIndex].displayName
+        : server.remark;
+    final label = server.countryLabel.isNotEmpty
+        ? "$currentProfileName (${server.countryLabel})"
+        : currentProfileName;
+
     final configWithStats = _injectStatsConfig(server.configJson);
 
     if (await flutterV2ray.requestPermission()) {
       flutterV2ray.startV2Ray(
-        remark: server.remark,
+        remark: label,
         config: configWithStats,
         proxyOnly: false,
       );
@@ -1090,35 +1363,82 @@ class _VpnHomePageState extends State<VpnHomePage> {
       body: RefreshIndicator(
         onRefresh: refreshActiveSubscription,
         child: ListView(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.all(14),
           children: [
-            // 1. Profile / Subscription Tabs
+            // 1. အပေါ်ပိုင်း Profile စာရင်း (အမည်သီးသန့် အထက်အောက်စီထားသည် - ဘေးဆွဲစရာမလို)
             if (subscriptions.isNotEmpty) ...[
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: List.generate(subscriptions.length, (index) {
-                    final sub = subscriptions[index];
-                    final isSelected = index == activeSubIndex;
-                    return Padding(
-                      padding: const EdgeInsets.only(right: 8, bottom: 10),
-                      child: ChoiceChip(
-                        label: Text(sub.displayName),
-                        selected: isSelected,
-                        onSelected: isConnected
+              Column(
+                children: List.generate(subscriptions.length, (index) {
+                  final sub = subscriptions[index];
+                  final isSelected = index == activeSubIndex;
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: Material(
+                      color: isSelected
+                          ? Colors.teal.withAlpha(55)
+                          : Theme.of(context).colorScheme.surfaceContainerHigh,
+                      borderRadius: BorderRadius.circular(10),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(10),
+                        onTap: isConnected
                             ? null
-                            : (selected) async {
-                                if (selected && activeSubIndex != index) {
+                            : () async {
+                                if (activeSubIndex != index) {
                                   setState(() => activeSubIndex = index);
                                   await _saveSubscriptionsToStorage();
                                   _loadActiveSubscriptionFromCache();
                                 }
                               },
+                        child: Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 12, vertical: 10),
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                              color: isSelected
+                                  ? Colors.tealAccent
+                                  : Colors.white12,
+                              width: isSelected ? 1.4 : 1,
+                            ),
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(
+                                isSelected
+                                    ? Icons.check_circle
+                                    : Icons.radio_button_unchecked,
+                                size: 18,
+                                color: isSelected
+                                    ? Colors.tealAccent
+                                    : Colors.grey,
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  sub.displayName,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 15,
+                                    fontWeight: isSelected
+                                        ? FontWeight.bold
+                                        : FontWeight.w500,
+                                    color: isSelected
+                                        ? Colors.white
+                                        : Colors.grey.shade300,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
                       ),
-                    );
-                  }),
-                ),
+                    ),
+                  );
+                }),
               ),
+              const SizedBox(height: 6),
             ],
 
             // Empty State Card
@@ -1184,12 +1504,12 @@ class _VpnHomePageState extends State<VpnHomePage> {
                     style: const TextStyle(color: Colors.redAccent)),
               ),
 
-            // 2. Active Profile / Subscription Info Card
+            // 2. Active Profile Info Card (အောက်က Data လက်ကျန်နှင့် ကျန်ရှိရက်များ အရင်အတိုင်း)
             if (currentSub != null)
               Card(
                 elevation: 2,
                 child: Padding(
-                  padding: const EdgeInsets.all(16),
+                  padding: const EdgeInsets.all(14),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -1273,18 +1593,18 @@ class _VpnHomePageState extends State<VpnHomePage> {
                 ),
               ),
 
-            const SizedBox(height: 16),
+            const SizedBox(height: 12),
 
             // 3. Connect Button & Live Speed Card
             Card(
               elevation: 2,
               child: Padding(
-                padding: const EdgeInsets.all(20),
+                padding: const EdgeInsets.all(16),
                 child: Column(
                   children: [
                     SizedBox(
-                      width: 140,
-                      height: 140,
+                      width: 132,
+                      height: 132,
                       child: ElevatedButton(
                         onPressed: serverList.isEmpty ? null : toggleVpn,
                         style: ElevatedButton.styleFrom(
@@ -1300,14 +1620,14 @@ class _VpnHomePageState extends State<VpnHomePage> {
                                   ? Icons.power_settings_new
                                   : Icons.bolt,
                               color: Colors.white,
-                              size: 36,
+                              size: 34,
                             ),
                             const SizedBox(height: 4),
                             Text(
                               isConnected ? "STOP" : "CONNECT",
                               style: const TextStyle(
                                 color: Colors.white,
-                                fontSize: 16,
+                                fontSize: 15,
                                 fontWeight: FontWeight.bold,
                               ),
                             ),
@@ -1315,18 +1635,18 @@ class _VpnHomePageState extends State<VpnHomePage> {
                         ),
                       ),
                     ),
-                    const SizedBox(height: 14),
+                    const SizedBox(height: 12),
                     Text(
                       isConnected
                           ? "CONNECTED (${currentStatus.duration})"
                           : currentStatus.state,
                       style: TextStyle(
-                        fontSize: 15,
+                        fontSize: 14,
                         fontWeight: FontWeight.bold,
                         color: isConnected ? Colors.tealAccent : Colors.grey,
                       ),
                     ),
-                    const SizedBox(height: 16),
+                    const SizedBox(height: 14),
                     Row(
                       children: [
                         Expanded(
@@ -1359,9 +1679,9 @@ class _VpnHomePageState extends State<VpnHomePage> {
               ),
             ),
 
-            const SizedBox(height: 16),
+            const SizedBox(height: 12),
 
-            // 4. Server List + Ping
+            // 4. Server List (Profile Name + SG / Thai Badge + Ping)
             if (serverList.isNotEmpty) ...[
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -1378,10 +1698,17 @@ class _VpnHomePageState extends State<VpnHomePage> {
                   ),
                 ],
               ),
-              const SizedBox(height: 6),
+              const SizedBox(height: 4),
               ...List.generate(serverList.length, (index) {
                 final node = serverList[index];
                 final isSelected = index == selectedServerIndex;
+                final profileTitle =
+                    currentSub?.displayName ?? cleanProfileTitle(node.remark);
+                final regionTag = node.countryLabel.isNotEmpty
+                    ? node.countryLabel
+                    : (node.protocol.length > 4
+                        ? node.protocol.substring(0, 4)
+                        : node.protocol);
 
                 return Card(
                   shape: RoundedRectangleBorder(
@@ -1395,25 +1722,40 @@ class _VpnHomePageState extends State<VpnHomePage> {
                     onTap: isConnected
                         ? null
                         : () => setState(() => selectedServerIndex = index),
-                    leading: CircleAvatar(
-                      backgroundColor:
-                          isSelected ? Colors.teal : Colors.grey.shade800,
+                    leading: Container(
+                      width: 48,
+                      height: 36,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: isSelected ? Colors.teal : Colors.grey.shade800,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
                       child: Text(
-                        node.protocol.length > 4
-                            ? node.protocol.substring(0, 4)
-                            : node.protocol,
+                        regionTag,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
-                            fontSize: 10,
-                            fontWeight: FontWeight.bold,
-                            color: Colors.white),
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
+                          color: Colors.white,
+                        ),
                       ),
                     ),
                     title: Text(
-                      node.remark,
+                      profileTitle,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontWeight: FontWeight.w600),
                     ),
-                    subtitle: Text(node.protocol),
+                    subtitle: Text(
+                      node.countryLabel.isNotEmpty
+                          ? "${node.countryLabel} • ${node.protocol}"
+                          : node.protocol,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: Colors.grey.shade400,
+                      ),
+                    ),
                     trailing: node.isPinging
                         ? const SizedBox(
                             width: 20,
@@ -1466,7 +1808,7 @@ class _VpnHomePageState extends State<VpnHomePage> {
     required String total,
   }) {
     return Container(
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
         color: Colors.black26,
         borderRadius: BorderRadius.circular(10),
@@ -1476,16 +1818,16 @@ class _VpnHomePageState extends State<VpnHomePage> {
         children: [
           Row(
             children: [
-              Icon(icon, size: 16, color: color),
+              Icon(icon, size: 15, color: color),
               const SizedBox(width: 4),
               Text(label,
-                  style: TextStyle(fontSize: 12, color: Colors.grey.shade400)),
+                  style: TextStyle(fontSize: 11, color: Colors.grey.shade400)),
             ],
           ),
-          const SizedBox(height: 6),
+          const SizedBox(height: 5),
           Text(speed,
               style:
-                  const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                  const TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
           const SizedBox(height: 2),
           Text(total,
               style: TextStyle(fontSize: 11, color: Colors.grey.shade400)),
