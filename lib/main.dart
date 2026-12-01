@@ -23,7 +23,7 @@ void main() {
 class SubscriptionProfile {
   final String id;
   String customName;
-  String url;
+  String url; // Subscription URL သို့မဟုတ် Direct Key(s)
   String rawBody;
   String? userInfoHeader;
   String? titleHeader;
@@ -39,7 +39,13 @@ class SubscriptionProfile {
     this.firstRemark = "",
   });
 
-  // Link / Subscription ထဲမှ အလိုအလျောက် ရယူမည့်အမည်
+  bool get isDirectKey {
+    final trimmed = url.trim().toLowerCase();
+    return !(trimmed.startsWith('http://') ||
+        trimmed.startsWith('https://') ||
+        trimmed.startsWith('ssconf://'));
+  }
+
   String get autoName {
     if (titleHeader != null && titleHeader!.trim().isNotEmpty) {
       final trimmed = titleHeader!.trim();
@@ -76,10 +82,9 @@ class SubscriptionProfile {
       }
     }
 
-    return "Subscription #${id.substring(id.length - 4)}";
+    return "Profile #${id.substring(id.length - 4)}";
   }
 
-  // Edit လုပ်ထားသော Custom Name ရှိပါက ၎င်းကိုပြမည်၊ မရှိပါက autoName ကိုပြမည်
   String get displayName {
     if (customName.trim().isNotEmpty) return customName.trim();
     return autoName;
@@ -127,15 +132,17 @@ class SubscriptionStats {
 
 class ServerNode {
   final String rawLink;
-  final V2RayURL v2rayUrl;
+  final String remark;
   final String protocol;
+  final String configJson;
   int? pingMs;
   bool isPinging;
 
   ServerNode({
     required this.rawLink,
-    required this.v2rayUrl,
+    required this.remark,
     required this.protocol,
+    required this.configJson,
     this.pingMs,
     this.isPinging = false,
   });
@@ -196,7 +203,9 @@ class _VpnHomePageState extends State<VpnHomePage> {
     if (subscriptions.isNotEmpty) {
       activeSubIndex = savedIndex.clamp(0, subscriptions.length - 1);
       _loadActiveSubscriptionFromCache();
-      await refreshActiveSubscription();
+      if (!subscriptions[activeSubIndex].isDirectKey) {
+        await refreshActiveSubscription();
+      }
     }
   }
 
@@ -205,6 +214,12 @@ class _VpnHomePageState extends State<VpnHomePage> {
     final encoded = jsonEncode(subscriptions.map((e) => e.toJson()).toList());
     await prefs.setString('subscriptions_list', encoded);
     await prefs.setInt('active_sub_index', activeSubIndex);
+  }
+
+  String _decodeBase64Flexible(String input) {
+    String normalized =
+        input.trim().replaceAll('-', '+').replaceAll('_', '/');
+    return utf8.decode(base64.decode(base64.normalize(normalized)));
   }
 
   String _injectStatsConfig(String rawConfig) {
@@ -229,6 +244,225 @@ class _VpnHomePageState extends State<VpnHomePage> {
     } catch (_) {
       return rawConfig;
     }
+  }
+
+  // Outline (ss://) Static Key များကို သန့်စင်ပြီး Xray Config ပြောင်းပေးခြင်း
+  ServerNode? _parseOutlineOrSsLink(String cleanLink) {
+    try {
+      String raw = cleanLink.substring(5).trim();
+      String remark = "";
+      final hashIdx = raw.indexOf('#');
+      if (hashIdx != -1) {
+        try {
+          remark = Uri.decodeComponent(raw.substring(hashIdx + 1).trim());
+        } catch (_) {
+          remark = raw.substring(hashIdx + 1).trim();
+        }
+        raw = raw.substring(0, hashIdx);
+      }
+
+      if (!raw.contains('@')) {
+        raw = _decodeBase64Flexible(raw);
+      }
+
+      final atIdx = raw.lastIndexOf('@');
+      if (atIdx == -1) return null;
+
+      String userInfo = raw.substring(0, atIdx);
+      String hostPort = raw.substring(atIdx + 1);
+
+      // Outline တွင်ပါတတ်သော /?outline=1 သို့မဟုတ် ?prefix=... ကို ဖယ်ထုတ်ခြင်း
+      final slashIdx = hostPort.indexOf('/');
+      if (slashIdx != -1) hostPort = hostPort.substring(0, slashIdx);
+      final qIdx = hostPort.indexOf('?');
+      if (qIdx != -1) hostPort = hostPort.substring(0, qIdx);
+
+      if (!userInfo.contains(':')) {
+        userInfo = _decodeBase64Flexible(userInfo);
+      }
+
+      final colonUser = userInfo.indexOf(':');
+      if (colonUser == -1) return null;
+      final method = userInfo.substring(0, colonUser).trim();
+      final password = userInfo.substring(colonUser + 1).trim();
+
+      String host = "";
+      int port = 8388;
+      if (hostPort.startsWith('[')) {
+        final endBracket = hostPort.indexOf(']');
+        if (endBracket == -1) return null;
+        host = hostPort.substring(1, endBracket);
+        final portStr = hostPort.substring(endBracket + 1).replaceFirst(':', '');
+        port = int.tryParse(portStr) ?? 8388;
+      } else {
+        final lastColon = hostPort.lastIndexOf(':');
+        if (lastColon == -1) return null;
+        host = hostPort.substring(0, lastColon).trim();
+        port = int.tryParse(hostPort.substring(lastColon + 1).trim()) ?? 8388;
+      }
+
+      if (remark.isEmpty) {
+        remark = "Outline ($host:$port)";
+      }
+
+      // Standard SIP002 ss:// link ပြန်တည်ဆောက်၍ FlutterV2ray parser ဖြင့် အရင်စမ်းမည်
+      final stdUserB64 = base64Encode(utf8.encode('$method:$password'));
+      final normalizedSs =
+          "ss://$stdUserB64@$host:$port#${Uri.encodeComponent(remark)}";
+
+      try {
+        final v2 = FlutterV2ray.parseFromURL(normalizedSs);
+        return ServerNode(
+          rawLink: cleanLink,
+          remark: v2.remark.isNotEmpty ? v2.remark : remark,
+          protocol: "OUTLINE",
+          configJson: v2.getFullConfiguration(),
+        );
+      } catch (_) {
+        // Fallback: Xray Shadowsocks JSON တိုက်ရိုက်တည်ဆောက်ခြင်း
+        final fallbackCfg = jsonEncode({
+          "log": {"loglevel": "warning"},
+          "inbounds": [
+            {
+              "tag": "socks",
+              "port": 10808,
+              "listen": "127.0.0.1",
+              "protocol": "socks",
+              "settings": {"auth": "noauth", "udp": true, "userLevel": 8},
+              "sniffing": {
+                "enabled": true,
+                "destOverride": ["http", "tls"]
+              }
+            }
+          ],
+          "outbounds": [
+            {
+              "tag": "proxy",
+              "protocol": "shadowsocks",
+              "settings": {
+                "servers": [
+                  {
+                    "address": host,
+                    "port": port,
+                    "method": method,
+                    "password": password,
+                    "uot": true
+                  }
+                ]
+              }
+            },
+            {"tag": "direct", "protocol": "freedom"},
+            {"tag": "block", "protocol": "blackhole"}
+          ],
+          "routing": {
+            "domainStrategy": "AsIs",
+            "rules": [
+              {
+                "type": "field",
+                "ip": [
+                  "127.0.0.0/8",
+                  "10.0.0.0/8",
+                  "172.16.0.0/12",
+                  "192.168.0.0/16"
+                ],
+                "outboundTag": "direct"
+              }
+            ]
+          }
+        });
+
+        return ServerNode(
+          rawLink: cleanLink,
+          remark: remark,
+          protocol: "OUTLINE",
+          configJson: fallbackCfg,
+        );
+      }
+    } catch (_) {
+      return null;
+    }
+  }
+
+  // Outline Dynamic Key (ssconf://) မှ JSON/YAML response ကို ss:// ပြောင်းပေးခြင်း
+  String _convertOutlineDynamicBodyToSs(String body, String originalUrl) {
+    final trimmed = body.trim();
+    if (trimmed.startsWith('ss://')) return trimmed;
+
+    String remark = "";
+    final uri = Uri.tryParse(originalUrl);
+    if (uri != null && uri.fragment.isNotEmpty) {
+      try {
+        remark = Uri.decodeComponent(uri.fragment);
+      } catch (_) {
+        remark = uri.fragment;
+      }
+    }
+
+    try {
+      final Map<String, dynamic> j = jsonDecode(trimmed);
+      final server = j['server']?.toString() ?? '';
+      final port = j['server_port']?.toString() ?? '';
+      final method = j['method']?.toString() ?? 'chacha20-ietf-poly1305';
+      final password = j['password']?.toString() ?? '';
+      if (server.isNotEmpty && port.isNotEmpty && password.isNotEmpty) {
+        final b64 = base64Encode(utf8.encode('$method:$password'));
+        final tag = remark.isNotEmpty ? remark : "Outline ($server)";
+        return "ss://$b64@$server:$port#${Uri.encodeComponent(tag)}";
+      }
+    } catch (_) {
+      // Simple YAML key: value parsing
+      final map = <String, String>{};
+      for (final line in LineSplitter.split(trimmed)) {
+        final idx = line.indexOf(':');
+        if (idx != -1) {
+          final k = line.substring(0, idx).trim();
+          final v = line
+              .substring(idx + 1)
+              .trim()
+              .replaceAll('"', '')
+              .replaceAll("'", '');
+          map[k] = v;
+        }
+      }
+      final server = map['server'] ?? '';
+      final port = map['server_port'] ?? '';
+      final method = map['method'] ?? 'chacha20-ietf-poly1305';
+      final password = map['password'] ?? '';
+      if (server.isNotEmpty && port.isNotEmpty && password.isNotEmpty) {
+        final b64 = base64Encode(utf8.encode('$method:$password'));
+        final tag = remark.isNotEmpty ? remark : "Outline ($server)";
+        return "ss://$b64@$server:$port#${Uri.encodeComponent(tag)}";
+      }
+    }
+    return trimmed;
+  }
+
+  ServerNode? _parseSingleLink(String line) {
+    final cleanLink = line.trim();
+    if (cleanLink.isEmpty) return null;
+    final lower = cleanLink.toLowerCase();
+
+    if (lower.startsWith('ss://')) {
+      return _parseOutlineOrSsLink(cleanLink);
+    }
+
+    if (lower.startsWith('vless://') ||
+        lower.startsWith('vmess://') ||
+        lower.startsWith('trojan://')) {
+      try {
+        final v2rayUrl = FlutterV2ray.parseFromURL(cleanLink);
+        final proto = cleanLink.split('://').first.toUpperCase();
+        return ServerNode(
+          rawLink: cleanLink,
+          remark: v2rayUrl.remark.isNotEmpty ? v2rayUrl.remark : proto,
+          protocol: proto,
+          configJson: v2rayUrl.getFullConfiguration(),
+        );
+      } catch (_) {
+        return null;
+      }
+    }
+    return null;
   }
 
   SubscriptionStats _parseUserInfoHeader(String? header) {
@@ -273,14 +507,14 @@ class _VpnHomePageState extends State<VpnHomePage> {
     }
 
     final sub = subscriptions[activeSubIndex];
-    String decodedLinks = "";
-    if (sub.rawBody.trim().isNotEmpty) {
+    String sourceText =
+        sub.rawBody.trim().isNotEmpty ? sub.rawBody.trim() : sub.url.trim();
+
+    String decodedLinks = sourceText;
+    if (!sourceText.contains('://')) {
       try {
-        decodedLinks =
-            utf8.decode(base64.decode(base64.normalize(sub.rawBody.trim())));
-      } catch (_) {
-        decodedLinks = sub.rawBody.trim();
-      }
+        decodedLinks = _decodeBase64Flexible(sourceText);
+      } catch (_) {}
     }
 
     final lines = LineSplitter.split(decodedLinks)
@@ -289,30 +523,23 @@ class _VpnHomePageState extends State<VpnHomePage> {
 
     final List<ServerNode> parsed = [];
     for (final line in lines) {
-      final cleanLink = line.trim();
-      try {
-        final v2rayUrl = FlutterV2ray.parseFromURL(cleanLink);
-        final proto = cleanLink.contains('://')
-            ? cleanLink.split('://').first.toUpperCase()
-            : 'PROXY';
-        parsed.add(ServerNode(
-          rawLink: cleanLink,
-          v2rayUrl: v2rayUrl,
-          protocol: proto,
-        ));
-      } catch (_) {}
+      final node = _parseSingleLink(line);
+      if (node != null) {
+        parsed.add(node);
+      }
     }
 
     if (parsed.isNotEmpty) {
-      sub.firstRemark = parsed.first.v2rayUrl.remark;
+      sub.firstRemark = parsed.first.remark;
     }
 
     setState(() {
-      activeStats = _parseUserInfoHeader(sub.userInfoHeader);
+      activeStats =
+          sub.isDirectKey ? null : _parseUserInfoHeader(sub.userInfoHeader);
       serverList = parsed;
       selectedServerIndex = 0;
-      errorMsg = (sub.rawBody.isNotEmpty && serverList.isEmpty)
-          ? "ဤ Subscription ထဲတွင် Server Config မတွေ့ပါ"
+      errorMsg = (sourceText.isNotEmpty && serverList.isEmpty)
+          ? "ထည့်သွင်းထားသော Link / Key မှန်ကန်မှု မရှိပါ"
           : "";
     });
   }
@@ -321,19 +548,39 @@ class _VpnHomePageState extends State<VpnHomePage> {
     if (subscriptions.isEmpty) return;
     final sub = subscriptions[activeSubIndex];
 
+    // Direct VLESS / VMess / Trojan / Outline ss:// key ဖြစ်ပါက HTTP ဆွဲစရာမလိုဘဲ တိုက်ရိုက် Parse လုပ်မည်
+    if (sub.isDirectKey) {
+      sub.rawBody = sub.url.trim();
+      sub.userInfoHeader = null;
+      sub.titleHeader = null;
+      _loadActiveSubscriptionFromCache();
+      await _saveSubscriptionsToStorage();
+      return;
+    }
+
     setState(() {
       isLoading = true;
       errorMsg = "";
     });
 
     try {
+      String fetchUrl = sub.url.trim();
+      final bool isSsConf = fetchUrl.toLowerCase().startsWith('ssconf://');
+      if (isSsConf) {
+        fetchUrl = 'https://${fetchUrl.substring(9)}';
+      }
+
       final response = await http.get(
-        Uri.parse(sub.url.trim()),
+        Uri.parse(fetchUrl),
         headers: {'User-Agent': 'v2rayNG/1.8.5'},
       ).timeout(const Duration(seconds: 15));
 
       if (response.statusCode == 200) {
-        sub.rawBody = response.body;
+        String bodyText = response.body;
+        if (isSsConf) {
+          bodyText = _convertOutlineDynamicBodyToSs(bodyText, sub.url.trim());
+        }
+        sub.rawBody = bodyText;
         sub.userInfoHeader = response.headers['subscription-userinfo'] ??
             response.headers['x-subscription-userinfo'];
         sub.titleHeader = response.headers['profile-title'];
@@ -350,7 +597,7 @@ class _VpnHomePageState extends State<VpnHomePage> {
     }
   }
 
-  // စထည့်လျှင် URL တစ်ခုတည်းသာ တောင်းမည်၊ Edit လုပ်မှသာ Name ပြင်ခွင့်ပေးမည်
+  // စထည့်လျှင် Link / Key တစ်ခုတည်းသာ တောင်းမည်၊ Edit နှိပ်မှသာ Name ပြင်ခွင့်ပေးမည်
   Future<void> _showSubscriptionDialog({SubscriptionProfile? existing}) async {
     final bool isEdit = existing != null;
     final nameController =
@@ -361,7 +608,7 @@ class _VpnHomePageState extends State<VpnHomePage> {
     final saved = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text(isEdit ? "Edit Subscription" : "Add Subscription Link"),
+        title: Text(isEdit ? "Edit Profile / Link" : "Add Link or Key"),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -378,8 +625,8 @@ class _VpnHomePageState extends State<VpnHomePage> {
             TextField(
               controller: urlController,
               decoration: InputDecoration(
-                labelText: "Subscription URL *",
-                hintText: "https://domain:2096/sub/...",
+                labelText: "Subscription URL / VLESS / VMess / Outline *",
+                hintText: "https://... | vless://... | vmess://... | ss://...",
                 border: const OutlineInputBorder(),
                 suffixIcon: IconButton(
                   icon: const Icon(Icons.paste),
@@ -392,7 +639,7 @@ class _VpnHomePageState extends State<VpnHomePage> {
                   },
                 ),
               ),
-              maxLines: 2,
+              maxLines: 3,
             ),
           ],
         ),
@@ -413,20 +660,20 @@ class _VpnHomePageState extends State<VpnHomePage> {
     );
 
     if (saved == true) {
-      final cleanUrl = urlController.text.trim();
+      final cleanInput = urlController.text.trim();
 
       if (isEdit) {
         final editedName = nameController.text.trim();
         setState(() {
+          existing.url = cleanInput;
           existing.customName =
               (editedName == existing.autoName) ? "" : editedName;
-          existing.url = cleanUrl;
         });
       } else {
         final newSub = SubscriptionProfile(
           id: DateTime.now().millisecondsSinceEpoch.toString(),
           customName: "",
-          url: cleanUrl,
+          url: cleanInput,
         );
         setState(() {
           subscriptions.add(newSub);
@@ -446,9 +693,8 @@ class _VpnHomePageState extends State<VpnHomePage> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text("Delete Subscription"),
-        content: Text(
-            "\"${target.displayName}\" Subscription Link ကို ဖျက်မှာ သေချာပါသလား?"),
+        title: const Text("Delete Profile"),
+        content: Text("\"${target.displayName}\" ကို ဖျက်မှာ သေချာပါသလား?"),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
@@ -482,9 +728,7 @@ class _VpnHomePageState extends State<VpnHomePage> {
     setState(() => serverList[index].isPinging = true);
 
     try {
-      final cfg = _injectStatsConfig(
-        serverList[index].v2rayUrl.getFullConfiguration(),
-      );
+      final cfg = _injectStatsConfig(serverList[index].configJson);
       final delay = await flutterV2ray.getServerDelay(config: cfg);
       if (mounted) {
         setState(() {
@@ -516,12 +760,11 @@ class _VpnHomePageState extends State<VpnHomePage> {
 
     if (serverList.isEmpty) return;
     final server = serverList[selectedServerIndex];
-    final configWithStats =
-        _injectStatsConfig(server.v2rayUrl.getFullConfiguration());
+    final configWithStats = _injectStatsConfig(server.configJson);
 
     if (await flutterV2ray.requestPermission()) {
       flutterV2ray.startV2Ray(
-        remark: server.v2rayUrl.remark,
+        remark: server.remark,
         config: configWithStats,
         proxyOnly: false,
       );
@@ -563,16 +806,17 @@ class _VpnHomePageState extends State<VpnHomePage> {
           FilledButton.tonalIcon(
             onPressed: isConnected ? null : () => _showSubscriptionDialog(),
             icon: const Icon(Icons.add, size: 18),
-            label: const Text("Add Link"),
+            label: const Text("Add"),
           ),
           const SizedBox(width: 8),
-          IconButton(
-            icon: const Icon(Icons.refresh),
-            tooltip: "Update Current Subscription",
-            onPressed: (isLoading || isConnected || currentSub == null)
-                ? null
-                : refreshActiveSubscription,
-          ),
+          if (currentSub != null && !currentSub.isDirectKey)
+            IconButton(
+              icon: const Icon(Icons.refresh),
+              tooltip: "Update Current Subscription",
+              onPressed: (isLoading || isConnected)
+                  ? null
+                  : refreshActiveSubscription,
+            ),
         ],
       ),
       body: RefreshIndicator(
@@ -580,7 +824,7 @@ class _VpnHomePageState extends State<VpnHomePage> {
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
-            // 1. Subscription Tabs
+            // 1. Profile / Subscription Tabs
             if (subscriptions.isNotEmpty) ...[
               SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
@@ -609,25 +853,34 @@ class _VpnHomePageState extends State<VpnHomePage> {
               ),
             ],
 
-            // Subscription မရှိသေးပါက ပြသမည့် Card
+            // Empty State Card
             if (subscriptions.isEmpty)
               Card(
                 child: Padding(
                   padding: const EdgeInsets.all(24),
                   child: Column(
                     children: [
-                      const Icon(Icons.link_off, size: 46, color: Colors.amber),
+                      const Icon(Icons.vpn_key_outlined,
+                          size: 46, color: Colors.tealAccent),
                       const SizedBox(height: 12),
                       const Text(
-                        "Subscription Link မထည့်ရသေးပါ",
+                        "Subscription Link သို့မဟုတ် Key မထည့်ရသေးပါ",
+                        textAlign: TextAlign.center,
                         style: TextStyle(
-                            fontSize: 16, fontWeight: FontWeight.bold),
+                            fontSize: 15, fontWeight: FontWeight.bold),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        "3X-UI Sub Link, VLESS, VMess, Trojan, Outline (ss://)",
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                            fontSize: 12, color: Colors.grey.shade400),
                       ),
                       const SizedBox(height: 14),
                       FilledButton.icon(
                         onPressed: () => _showSubscriptionDialog(),
                         icon: const Icon(Icons.add),
-                        label: const Text("Add Subscription Link"),
+                        label: const Text("Add Link / Key"),
                       ),
                     ],
                   ),
@@ -652,8 +905,8 @@ class _VpnHomePageState extends State<VpnHomePage> {
                     style: const TextStyle(color: Colors.redAccent)),
               ),
 
-            // 2. Active Subscription Info Card (Edit နှိပ်မှ Name ပြင်နိုင်မည်)
-            if (currentSub != null && activeStats != null)
+            // 2. Active Profile / Subscription Info Card
+            if (currentSub != null)
               Card(
                 elevation: 2,
                 child: Padding(
@@ -663,7 +916,12 @@ class _VpnHomePageState extends State<VpnHomePage> {
                     children: [
                       Row(
                         children: [
-                          const Icon(Icons.account_circle, color: Colors.teal),
+                          Icon(
+                            currentSub.isDirectKey
+                                ? Icons.vpn_key
+                                : Icons.account_circle,
+                            color: Colors.teal,
+                          ),
                           const SizedBox(width: 8),
                           Expanded(
                             child: Text(
@@ -675,7 +933,7 @@ class _VpnHomePageState extends State<VpnHomePage> {
                           ),
                           IconButton(
                             icon: const Icon(Icons.edit, size: 20),
-                            tooltip: "Edit Name & Link",
+                            tooltip: "Edit Name & Key",
                             onPressed: isConnected
                                 ? null
                                 : () => _showSubscriptionDialog(
@@ -684,7 +942,7 @@ class _VpnHomePageState extends State<VpnHomePage> {
                           IconButton(
                             icon: const Icon(Icons.delete_outline,
                                 size: 20, color: Colors.redAccent),
-                            tooltip: "Delete Link",
+                            tooltip: "Delete",
                             onPressed: isConnected
                                 ? null
                                 : () =>
@@ -692,42 +950,45 @@ class _VpnHomePageState extends State<VpnHomePage> {
                           ),
                         ],
                       ),
-                      const Divider(),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text("Used: ${_formatBytes(activeStats!.used)}"),
-                          Text(
-                            activeStats!.total > 0
-                                ? "Total: ${_formatBytes(activeStats!.total)}"
-                                : "Total: Unlimited",
-                            style: const TextStyle(fontWeight: FontWeight.w600),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      if (activeStats!.total > 0) ...[
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(6),
-                          child: LinearProgressIndicator(
-                            value: (activeStats!.used / activeStats!.total)
-                                .clamp(0.0, 1.0),
-                            minHeight: 8,
-                            backgroundColor: Colors.grey.shade800,
-                          ),
+                      if (!currentSub.isDirectKey && activeStats != null) ...[
+                        const Divider(),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text("Used: ${_formatBytes(activeStats!.used)}"),
+                            Text(
+                              activeStats!.total > 0
+                                  ? "Total: ${_formatBytes(activeStats!.total)}"
+                                  : "Total: Unlimited",
+                              style:
+                                  const TextStyle(fontWeight: FontWeight.w600),
+                            ),
+                          ],
                         ),
                         const SizedBox(height: 8),
+                        if (activeStats!.total > 0) ...[
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(6),
+                            child: LinearProgressIndicator(
+                              value: (activeStats!.used / activeStats!.total)
+                                  .clamp(0.0, 1.0),
+                              minHeight: 8,
+                              backgroundColor: Colors.grey.shade800,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            "Remaining: ${_formatBytes(activeStats!.remaining)}",
+                            style: const TextStyle(color: Colors.tealAccent),
+                          ),
+                        ],
+                        const SizedBox(height: 4),
                         Text(
-                          "Remaining: ${_formatBytes(activeStats!.remaining)}",
-                          style: const TextStyle(color: Colors.tealAccent),
+                          "Expire: ${_formatExpireDate(activeStats!.expire)}",
+                          style: TextStyle(
+                              fontSize: 13, color: Colors.grey.shade300),
                         ),
                       ],
-                      const SizedBox(height: 4),
-                      Text(
-                        "Expire: ${_formatExpireDate(activeStats!.expire)}",
-                        style: TextStyle(
-                            fontSize: 13, color: Colors.grey.shade300),
-                      ),
                     ],
                   ),
                 ),
@@ -869,7 +1130,7 @@ class _VpnHomePageState extends State<VpnHomePage> {
                       ),
                     ),
                     title: Text(
-                      node.v2rayUrl.remark,
+                      node.remark,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
