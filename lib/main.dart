@@ -30,16 +30,13 @@ String cleanProfileTitle(String raw) {
   String s = raw.trim();
   if (s.isEmpty) return s;
 
-  // လိုင်းခွဲ သို့မဟုတ် Separator (|, •, ｜) နောက်မှ stats စာသားများ ဖြတ်ထုတ်ခြင်း
   s = s.split(RegExp(r'[\r\n|｜•·]')).first.trim();
 
-  // Stats emoji များ (📊, ⏳, 📅, 📦, ⬆️, ⬇️, 🔁, ♾, ⏰, 💾, ⚡) တွေ့ပါက ၎င်းနောက်ပိုင်း ဖြတ်ထုတ်ခြင်း
   final emojiMatch = RegExp(r'[📊⏳📅📦🔋⬆️⬇️🔁♾🕒⏰📆💾📈📉]').firstMatch(s);
   if (emojiMatch != null && emojiMatch.start > 0) {
     s = s.substring(0, emojiMatch.start).trim();
   }
 
-  // ကွင်းစကွင်းပိတ်ထဲရှိ Data / Days စာသားများ ဖယ်ထုတ်ခြင်း ဥပမာ (15GB / 50GB) (20d)
   s = s.replaceAll(
     RegExp(
       r'[\(\[\{][^)\]\}]*(?:gb|mb|kb|tb|day|days|left|exp|expire|unlimited|ရက်|%|/\s*\d)[^)\]\}]*[\)\]\}]',
@@ -48,7 +45,6 @@ String cleanProfileTitle(String raw) {
     '',
   );
 
-  // နောက်ဆုံးတွင် တွဲကျန်နေသော Data / Days / Date စာသားများ ဖယ်ထုတ်ခြင်း
   s = s.replaceAll(
     RegExp(
       r'([\s\-–—_,:/]+(\d+(\.\d+)?\s*(tb|gb|mb|kb|b|d|day|days|hr|hrs|h|ရက်)\b|unlimited|expired|remaining|left|used|total|\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d+(\.\d+)?\s*/\s*\d+(\.\d+)?\s*(tb|gb|mb|kb)?))+$',
@@ -57,13 +53,11 @@ String cleanProfileTitle(String raw) {
     '',
   );
 
-  // ရှေ့နောက် ကျန်နေသော သင်္ကေတပိုများ သန့်စင်ခြင်း
   s = s.replaceAll(RegExp(r'^[\s\-–—_:,/|]+|[\s\-–—_:,/|]+$'), '').trim();
 
   return s.isNotEmpty ? s : raw.trim();
 }
 
-// Country Code ကို SG, Thai စသည့် အတိုကောက်ပုံစံ ပြောင်းပေးခြင်း
 String formatCountryCode(String code) {
   final c = code.trim().toUpperCase();
   switch (c) {
@@ -108,7 +102,6 @@ String formatCountryCode(String code) {
   }
 }
 
-// Server Remark / Host ထဲမှ နိုင်ငံ (SG, Thai စသည်) ကို ရှာဖွေခြင်း
 String detectCountryFromText(String text) {
   if (text.trim().isEmpty) return "";
   final t = text;
@@ -180,13 +173,17 @@ String detectCountryFromText(String text) {
   if (t.contains('🇮🇳') || lower.contains('india') || lower.contains('mumbai')) {
     return 'IN';
   }
-  if (t.contains('🇮🇩') || lower.contains('indonesia') || lower.contains('jakarta')) {
+  if (t.contains('🇮🇩') ||
+      lower.contains('indonesia') ||
+      lower.contains('jakarta')) {
     return 'ID';
   }
   if (t.contains('🇹🇼') || lower.contains('taiwan') || lower.contains('taipei')) {
     return 'TW';
   }
-  if (t.contains('🇦🇺') || lower.contains('australia') || lower.contains('sydney')) {
+  if (t.contains('🇦🇺') ||
+      lower.contains('australia') ||
+      lower.contains('sydney')) {
     return 'AU';
   }
   if (t.contains('🇫🇷') || lower.contains('france') || lower.contains('paris')) {
@@ -581,6 +578,7 @@ class _VpnHomePageState extends State<VpnHomePage> {
   int selectedServerIndex = 0;
 
   Map<String, String> hostCountryCache = {};
+  final Set<String> _warnedProfileIds = {};
   bool isLoading = false;
   String errorMsg = "";
 
@@ -630,7 +628,129 @@ class _VpnHomePageState extends State<VpnHomePage> {
       if (!subscriptions[activeSubIndex].isDirectKey) {
         await refreshActiveSubscription();
       }
+      if (mounted) {
+        await _checkLowBalanceAndShowAlert();
+      }
     }
+  }
+
+  // လက်ကျန် Data 1 GB အောက် (သို့) သက်တမ်း ၃ ရက်အောက် ကျန်ရှိပါက သတိပေးချက်ပြသခြင်း
+  Future<void> _checkLowBalanceAndShowAlert() async {
+    if (!mounted || subscriptions.isEmpty) return;
+
+    const int oneGbBytes = 1024 * 1024 * 1024; // 1 GB
+    final List<String> warnings = [];
+
+    // Active profile ကို ဦးစားပေးစစ်ဆေးပြီး ကျန် profile များကိုပါ ဆက်စစ်မည်
+    final orderedIndices = <int>[
+      activeSubIndex,
+      for (int i = 0; i < subscriptions.length; i++)
+        if (i != activeSubIndex) i,
+    ];
+
+    for (final idx in orderedIndices) {
+      final sub = subscriptions[idx];
+      if (sub.isDirectKey || _warnedProfileIds.contains(sub.id)) continue;
+      if (sub.userInfoHeader == null || sub.userInfoHeader!.trim().isEmpty) {
+        continue;
+      }
+
+      final stats = _parseUserInfoHeader(sub.userInfoHeader);
+      final bool isLowData = stats.total > 0 && stats.remaining < oneGbBytes;
+
+      bool isExpiringSoon = false;
+      String expireReason = "";
+
+      if (stats.expire > 0) {
+        final expireDt =
+            DateTime.fromMillisecondsSinceEpoch(stats.expire * 1000);
+        final diff = expireDt.difference(DateTime.now());
+        if (diff.isNegative) {
+          isExpiringSoon = true;
+          expireReason = "သက်တမ်းကုန်ဆုံးနေပါပြီ";
+        } else if (diff.inDays < 3) {
+          isExpiringSoon = true;
+          final daysLeft = diff.inDays;
+          final hoursLeft = diff.inHours % 24;
+          if (daysLeft > 0) {
+            expireReason =
+                "ကျန်ရှိရက်: $daysLeft ရက် ($hoursLeft နာရီ) သာ ကျန်ပါတော့သည်";
+          } else {
+            expireReason =
+                "ကျန်ရှိချိန်: $hoursLeft နာရီသာ ကျန်ပါတော့သည်";
+          }
+        }
+      }
+
+      if (isLowData || isExpiringSoon) {
+        _warnedProfileIds.add(sub.id);
+        final details = <String>[];
+        if (isLowData) {
+          details.add(
+              "• လက်ကျန် Data: ${_formatBytes(stats.remaining)} (1 GB အောက်)");
+        }
+        if (isExpiringSoon) {
+          details.add("• $expireReason");
+        }
+        warnings.add("${sub.displayName}\n${details.join('\n')}");
+      }
+    }
+
+    if (warnings.isEmpty || !mounted) return;
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        icon: const Icon(
+          Icons.warning_amber_rounded,
+          color: Colors.amber,
+          size: 42,
+        ),
+        title: const Text(
+          "သတိပေးချက်",
+          style: TextStyle(fontWeight: FontWeight.bold),
+        ),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                "အောက်ပါ Account တွင် Data လက်ကျန် သို့မဟုတ် သက်တမ်းရက် နည်းပါးနေပါသည်-",
+                style: TextStyle(fontSize: 13),
+              ),
+              const SizedBox(height: 12),
+              ...warnings.map(
+                (w) => Container(
+                  width: double.infinity,
+                  margin: const EdgeInsets.only(bottom: 8),
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: Colors.amber.withAlpha(28),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: Colors.amber.withAlpha(110)),
+                  ),
+                  child: Text(
+                    w,
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      height: 1.4,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text("နားလည်ပါပြီ"),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _saveSubscriptionsToStorage() async {
@@ -919,7 +1039,6 @@ class _VpnHomePageState extends State<VpnHomePage> {
     return null;
   }
 
-  // Remark ထဲတွင် နိုင်ငံမပါသော Server များအတွက် IP/Domain မှ SG, Thai စသဖြင့် အလိုအလျောက် ရှာဖွေခြင်း
   Future<void> _resolveMissingServerCountries(List<ServerNode> nodes) async {
     bool cacheUpdated = false;
     for (final node in nodes) {
@@ -1106,6 +1225,9 @@ class _VpnHomePageState extends State<VpnHomePage> {
 
     await _saveSubscriptionsToStorage();
     await refreshActiveSubscription();
+    if (mounted) {
+      await _checkLowBalanceAndShowAlert();
+    }
   }
 
   Future<void> _scanQrAndAddDirect() async {
@@ -1387,6 +1509,7 @@ class _VpnHomePageState extends State<VpnHomePage> {
                                   setState(() => activeSubIndex = index);
                                   await _saveSubscriptionsToStorage();
                                   _loadActiveSubscriptionFromCache();
+                                  await _checkLowBalanceAndShowAlert();
                                 }
                               },
                         child: Container(
