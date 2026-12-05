@@ -22,7 +22,7 @@ jobs:
         with:
           channel: 'stable'
 
-      - name: Generate Android project and configure App Name & Native Libs
+      - name: Generate Android project and configure App Name, ProGuard & Native Libs
         run: |
           flutter create --platforms=android .
           python3 -c '
@@ -52,6 +52,31 @@ jobs:
           with open(manifest_path, "w") as f:
               f.write(manifest)
 
+          proguard_rules = """# Flutter
+          -keep class io.flutter.app.** { *; }
+          -keep class io.flutter.plugin.** { *; }
+          -keep class io.flutter.util.** { *; }
+          -keep class io.flutter.view.** { *; }
+          -keep class io.flutter.** { *; }
+          -keep class io.flutter.plugins.** { *; }
+
+          # Gomobile / flutter_v2ray (Xray Core JNI)
+          -keep class go.** { *; }
+          -keep class libv2ray.** { *; }
+          -dontwarn go.**
+          -dontwarn libv2ray.**
+
+          # Mobile Scanner / CameraX / MLKit Barcode
+          -keep class dev.steenbakker.mobile_scanner.** { *; }
+          -keep class com.google.mlkit.** { *; }
+          -keep class com.google.android.gms.** { *; }
+          -keep class androidx.camera.** { *; }
+          -dontwarn com.google.mlkit.**
+          -dontwarn androidx.camera.**
+          """
+          with open("android/app/proguard-rules.pro", "w") as f:
+              f.write("\n".join(line.strip() for line in proguard_rules.splitlines()))
+
           if os.path.exists("android/app/build.gradle.kts"):
               gradle_path = "android/app/build.gradle.kts"
               with open(gradle_path, "r") as f:
@@ -59,7 +84,7 @@ jobs:
               gradle = gradle.replace("minSdk = flutter.minSdkVersion", "minSdk = 21")
               gradle = gradle.replace(
                   "signingConfig = signingConfigs.getByName(\"debug\")",
-                  "signingConfig = signingConfigs.getByName(\"debug\")\n            isMinifyEnabled = false\n            isShrinkResources = false"
+                  "signingConfig = signingConfigs.getByName(\"debug\")\n            isMinifyEnabled = true\n            isShrinkResources = true\n            proguardFiles(getDefaultProguardFile(\"proguard-android-optimize.txt\"), \"proguard-rules.pro\")"
               )
               if "useLegacyPackaging" not in gradle:
                   gradle += "\nandroid {\n    packaging {\n        jniLibs {\n            useLegacyPackaging = true\n        }\n    }\n}\n"
@@ -73,7 +98,7 @@ jobs:
               gradle = gradle.replace("minSdk = flutter.minSdkVersion", "minSdk = 21")
               gradle = gradle.replace(
                   "signingConfig signingConfigs.debug",
-                  "signingConfig signingConfigs.debug\n            minifyEnabled false\n            shrinkResources false"
+                  "signingConfig signingConfigs.debug\n            minifyEnabled true\n            shrinkResources true\n            proguardFiles getDefaultProguardFile(\x27proguard-android-optimize.txt\x27), \x27proguard-rules.pro\x27"
               )
               if "useLegacyPackaging" not in gradle:
                   gradle += "\nandroid {\n    packagingOptions {\n        jniLibs {\n            useLegacyPackaging = true\n        }\n    }\n}\n"
@@ -109,11 +134,11 @@ jobs:
             dart run flutter_launcher_icons
           fi
 
-      - name: Build Universal Release APK
-        run: flutter build apk --release
+      - name: Build Single 64-bit Release APK
+        run: flutter build apk --release --target-platform android-arm64
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: dp-net-universal-apk
+          name: dp-net-apk
           path: build/app/outputs/flutter-apk/app-release.apk
