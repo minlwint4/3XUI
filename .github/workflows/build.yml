@@ -89,8 +89,8 @@ jobs:
                   'signingConfig = signingConfigs.getByName("debug")',
                   'signingConfig = signingConfigs.getByName("debug")\n            isMinifyEnabled = true\n            isShrinkResources = true\n            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")'
               )
-              if "useLegacyPackaging" not in gradle:
-                  gradle += "\nandroid {\n    packaging {\n        jniLibs {\n            useLegacyPackaging = true\n        }\n    }\n}\n"
+              if "abiFilters" not in gradle:
+                  gradle += '\nandroid {\n    defaultConfig {\n        ndk {\n            abiFilters.clear()\n            abiFilters.add("arm64-v8a")\n        }\n    }\n    packaging {\n        jniLibs {\n            useLegacyPackaging = true\n        }\n    }\n}\n'
               with open(gradle_path, "w") as f:
                   f.write(gradle)
           elif os.path.exists("android/app/build.gradle"):
@@ -103,8 +103,8 @@ jobs:
                   "signingConfig signingConfigs.debug",
                   "signingConfig signingConfigs.debug\n            minifyEnabled true\n            shrinkResources true\n            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'"
               )
-              if "useLegacyPackaging" not in gradle:
-                  gradle += "\nandroid {\n    packagingOptions {\n        jniLibs {\n            useLegacyPackaging = true\n        }\n    }\n}\n"
+              if "abiFilters" not in gradle:
+                  gradle += '\nandroid {\n    defaultConfig {\n        ndk {\n            abiFilters "arm64-v8a"\n        }\n    }\n    packagingOptions {\n        jniLibs {\n            useLegacyPackaging = true\n        }\n    }\n}\n'
               with open(gradle_path, "w") as f:
                   f.write(gradle)
 
