@@ -25,14 +25,14 @@ jobs:
       - name: Generate Android project and configure App Name, ProGuard & Native Libs
         run: |
           flutter create --platforms=android .
-          python3 -c '
+          python3 - << 'EOF'
           import os, re
 
           manifest_path = "android/app/src/main/AndroidManifest.xml"
           with open(manifest_path, "r") as f:
               manifest = f.read()
 
-          manifest = re.sub(r"android:label=\"[^\"]*\"", "android:label=\"DP NET\"", manifest, count=1)
+          manifest = re.sub(r'android:label="[^"]*"', 'android:label="DP NET"', manifest, count=1)
 
           perms = """    <uses-permission android:name="android.permission.INTERNET" />
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
@@ -42,7 +42,7 @@ jobs:
           if "android.permission.CAMERA" not in manifest:
               manifest = manifest.replace("<application", perms + "    <application", 1)
           if "extractNativeLibs" not in manifest:
-              manifest = manifest.replace("<application", "<application\n        android:extractNativeLibs=\"true\"", 1)
+              manifest = manifest.replace("<application", '<application\n        android:extractNativeLibs="true"', 1)
           if "com.google.mlkit.vision.DEPENDENCIES" not in manifest:
               mlkit_meta = """        <meta-data
                       android:name="com.google.mlkit.vision.DEPENDENCIES"
@@ -52,13 +52,15 @@ jobs:
           with open(manifest_path, "w") as f:
               f.write(manifest)
 
-          proguard_rules = """# Flutter
+          proguard_rules = """# Flutter & Play Core Deferred Components
           -keep class io.flutter.app.** { *; }
           -keep class io.flutter.plugin.** { *; }
           -keep class io.flutter.util.** { *; }
           -keep class io.flutter.view.** { *; }
           -keep class io.flutter.** { *; }
           -keep class io.flutter.plugins.** { *; }
+          -dontwarn com.google.android.play.core.**
+          -dontwarn io.flutter.embedding.**
 
           # Gomobile / flutter_v2ray (Xray Core JNI)
           -keep class go.** { *; }
@@ -72,6 +74,7 @@ jobs:
           -keep class com.google.android.gms.** { *; }
           -keep class androidx.camera.** { *; }
           -dontwarn com.google.mlkit.**
+          -dontwarn com.google.android.gms.**
           -dontwarn androidx.camera.**
           """
           with open("android/app/proguard-rules.pro", "w") as f:
@@ -83,8 +86,8 @@ jobs:
                   gradle = f.read()
               gradle = gradle.replace("minSdk = flutter.minSdkVersion", "minSdk = 21")
               gradle = gradle.replace(
-                  "signingConfig = signingConfigs.getByName(\"debug\")",
-                  "signingConfig = signingConfigs.getByName(\"debug\")\n            isMinifyEnabled = true\n            isShrinkResources = true\n            proguardFiles(getDefaultProguardFile(\"proguard-android-optimize.txt\"), \"proguard-rules.pro\")"
+                  'signingConfig = signingConfigs.getByName("debug")',
+                  'signingConfig = signingConfigs.getByName("debug")\n            isMinifyEnabled = true\n            isShrinkResources = true\n            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")'
               )
               if "useLegacyPackaging" not in gradle:
                   gradle += "\nandroid {\n    packaging {\n        jniLibs {\n            useLegacyPackaging = true\n        }\n    }\n}\n"
@@ -98,7 +101,7 @@ jobs:
               gradle = gradle.replace("minSdk = flutter.minSdkVersion", "minSdk = 21")
               gradle = gradle.replace(
                   "signingConfig signingConfigs.debug",
-                  "signingConfig signingConfigs.debug\n            minifyEnabled true\n            shrinkResources true\n            proguardFiles getDefaultProguardFile(\x27proguard-android-optimize.txt\x27), \x27proguard-rules.pro\x27"
+                  "signingConfig signingConfigs.debug\n            minifyEnabled true\n            shrinkResources true\n            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'"
               )
               if "useLegacyPackaging" not in gradle:
                   gradle += "\nandroid {\n    packagingOptions {\n        jniLibs {\n            useLegacyPackaging = true\n        }\n    }\n}\n"
@@ -110,7 +113,7 @@ jobs:
               with open(root_gradle, "r") as f:
                   rg = f.read()
               if "lintVital" not in rg:
-                  rg += "\nsubprojects {\n    tasks.matching { it.name.contains(\"lintVital\") }.configureEach {\n        enabled = false\n    }\n}\n"
+                  rg += '\nsubprojects {\n    tasks.matching { it.name.contains("lintVital") }.configureEach {\n        enabled = false\n    }\n}\n'
                   with open(root_gradle, "w") as f:
                       f.write(rg)
           elif os.path.exists("android/build.gradle"):
@@ -118,10 +121,10 @@ jobs:
               with open(root_gradle, "r") as f:
                   rg = f.read()
               if "lintVital" not in rg:
-                  rg += "\nsubprojects {\n    tasks.matching { it.name.contains(\"lintVital\") }.configureEach {\n        enabled = false\n    }\n}\n"
+                  rg += '\nsubprojects {\n    tasks.matching { it.name.contains("lintVital") }.configureEach {\n        enabled = false\n    }\n}\n'
                   with open(root_gradle, "w") as f:
                       f.write(rg)
-          '
+          EOF
 
       - name: Install dependencies
         run: flutter pub get
