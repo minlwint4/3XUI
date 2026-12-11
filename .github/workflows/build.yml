@@ -138,10 +138,12 @@ jobs:
           fi
 
       - name: Build Single 64-bit Release APK
-        run: flutter build apk --release --target-platform android-arm64
+        run: |
+          flutter build apk --release --target-platform android-arm64
+          cp build/app/outputs/flutter-apk/app-release.apk build/app/outputs/flutter-apk/dp.apk
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: dp-net-apk
-          path: build/app/outputs/flutter-apk/app-release.apk
+          name: dp-apk
+          path: build/app/outputs/flutter-apk/dp.apk
