@@ -5,6 +5,9 @@ on:
     branches: [ main ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -142,8 +145,9 @@ jobs:
           flutter build apk --release --target-platform android-arm64
           cp build/app/outputs/flutter-apk/app-release.apk build/app/outputs/flutter-apk/dp.apk
 
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
+      - name: Publish dp.apk to GitHub Releases
+        uses: softprops/action-gh-release@v2
         with:
-          name: dp-apk
-          path: build/app/outputs/flutter-apk/dp.apk
+          tag_name: latest
+          name: DP NET Latest APK
+          files: build/app/outputs/flutter-apk/dp.apk
